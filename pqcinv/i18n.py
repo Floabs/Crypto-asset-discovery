@@ -931,6 +931,97 @@ UI = {
         "%s is already a merged fleet CBOM; pass the individual scans",
     "Das Ausgabeverzeichnis %s enthaelt die Eingabe %s und wuerde sie ueberschreiben; anderes Verzeichnis mit -o waehlen":
         "The output directory %s contains the input %s and would overwrite it; choose another directory with -o",
+    # ------------------------------------------------------------------ ssh runner (sshrun.py, 0016)
+    "%d Host(s), %d parallel, Ausgabe nach %s":
+        "%d host(s), %d in parallel, output to %s",
+    "Gesammelt: %d, davon mit P1: %d, uebersprungen: %d, fehlgeschlagen: %d":
+        "Collected: %d, with P1: %d, skipped: %d, failed: %d",
+    "Fuehrt den read-only Scan per SSH auf mehreren Hosts aus (ssh-Konfiguration, Agent und known_hosts des Bedieners, BatchMode, nichts wird installiert) und legt jede Ausgabe als DIR/<host>/ ab, das Layout von pqc-inventory merge. Optionen nach -- gehen an jeden Scan. Exit-Code 0 = alles gesammelt, 1 = P1-Fundstellen, 2 = Aufruffehler, 3 = Host fehlgeschlagen.":
+        "Runs the read-only scan over SSH on several hosts (the operator's ssh configuration, agent and known_hosts, BatchMode, nothing is installed) and stores each output as DIR/<host>/, the layout of pqc-inventory merge. Options after -- go to every scan. Exit code 0 = everything collected, 1 = P1 findings, 2 = usage error, 3 = host failed.",
+    "SSH-Ziel wie bei ssh (host, user@host, Alias aus ~/.ssh/config); NAME=ZIEL legt den Verzeichnisnamen fest":
+        "SSH destination as for ssh (host, user@host, alias from ~/.ssh/config); NAME=DEST sets the directory name",
+    "Datei mit einem SSH-Ziel je Zeile (# Kommentare, Leerzeilen ignoriert)":
+        "file with one SSH destination per line (# comments and blank lines ignored)",
+    "Ausgabeverzeichnis (Standard: ./pqc-inventory-ssh-<datum>)":
+        "output directory (default: ./pqc-inventory-ssh-<date>)",
+    "Hosts parallel (Standard: 4)":
+        "hosts in parallel (default: 4)",
+    "Scan auf dem Zielhost mit sudo -n als root ausfuehren (ohne Passwortabfrage)":
+        "run the scan on the target as root with sudo -n (no password prompt)",
+    "Python-Interpreter auf dem Zielhost (Standard: python3, mindestens 3.8)":
+        "Python interpreter on the target (default: python3, at least 3.8)",
+    "Zeitlimit je Host in Sekunden (Standard: 3600)":
+        "time limit per host in seconds (default: 3600)",
+    "max. Groesse der Ausgabe je Host (Standard: 512)":
+        "max. size of the output per host (default: 512)",
+    "SSH-Client (Standard: ssh)":
+        "SSH client (default: ssh)",
+    "ssh-Konfigurationsdatei (wie ssh -F)":
+        "ssh configuration file (like ssh -F)",
+    "Hosts mit vorhandenem Ergebnis in DIR erneut scannen (Standard: ueberspringen)":
+        "scan hosts that already have a result in DIR again (default: skip them)",
+    "danach alle Scans in DIR mit pqc-inventory merge nach DIR/_fleet zusammenfuehren":
+        "afterwards merge all scans in DIR into DIR/_fleet with pqc-inventory merge",
+    "Name der Flotte fuer --merge (Standard: fleet)":
+        "name of the fleet for --merge (default: fleet)",
+    "Sprache von Konsole und Reports (Standard: de)":
+        "language of console and reports (default: de)",
+    "Ungueltiges SSH-Ziel: %s (darf nicht mit - beginnen und keine Leer- oder Steuerzeichen enthalten)":
+        "Invalid SSH destination: %s (must not start with - or contain whitespace or control characters)",
+    "Aus dem SSH-Ziel %s ergibt sich kein gueltiger Verzeichnisname (%s); NAME=ZIEL angeben":
+        "The SSH destination %s gives no valid directory name (%s); pass NAME=DEST",
+    "Kein Host angegeben (HOST oder --hosts FILE)":
+        "No host given (HOST or --hosts FILE)",
+    "Nach -- sind nur Scan-Optionen erlaubt, kein Unterbefehl (%s)":
+        "Only scan options are allowed after --, no subcommand (%s)",
+    "-o/--out ist nach -- nicht erlaubt: das Ausgabeverzeichnis bestimmt pqc-inventory ssh (-o)":
+        "-o/--out is not allowed after --: pqc-inventory ssh sets the output directory (-o)",
+    "uebersprungen":
+        "skipped",
+    "FEHLER":
+        "FAILED",
+    "Host-Datei nicht lesbar: %s (%s)":
+        "Host file not readable: %s (%s)",
+    "Zwei SSH-Ziele ergeben denselben Verzeichnisnamen %s (%s, %s); NAME=ZIEL angeben":
+        "Two SSH destinations give the same directory name %s (%s, %s); pass NAME=DEST",
+    "Ungueltige Scan-Optionen nach --: %s":
+        "Invalid scan options after --: %s",
+    "-j, --timeout und --max-output-mb muessen mindestens 1 sein":
+        "-j, --timeout and --max-output-mb must be at least 1",
+    "SSH-Client %s nicht gefunden (OpenSSH-Client installieren oder --ssh angeben)":
+        "SSH client %s not found (install the OpenSSH client or pass --ssh)",
+    "Zusammenfuehren nach %s":
+        "Merging into %s",
+    "Kein Host gesammelt, nichts zusammenzufuehren":
+        "No host collected, nothing to merge",
+    "mktemp -d fehlgeschlagen (kein beschreibbares Temp-Verzeichnis)":
+        "mktemp -d failed (no writable temporary directory)",
+    "Uebertragung von pqc-inventory zum Zielhost fehlgeschlagen":
+        "Transfer of pqc-inventory to the target failed",
+    "Python >= 3.8 nicht gefunden (%s)":
+        "Python >= 3.8 not found (%s)",
+    "Der Scan hat keine cbom.cdx.json erzeugt":
+        "The scan produced no cbom.cdx.json",
+    "tar auf dem Zielhost fehlgeschlagen":
+        "tar failed on the target",
+    "SSH-Verbindung fehlgeschlagen":
+        "SSH connection failed",
+    "Befehl auf dem Zielhost endete mit Exit-Code %d":
+        "Command on the target ended with exit code %d",
+    "Zeitlimit von %d s ueberschritten, Verbindung beendet":
+        "Time limit of %d s exceeded, connection closed",
+    "Ausgabe groesser als %d MB, Uebertragung abgebrochen":
+        "Output larger than %d MB, transfer stopped",
+    "Ungueltige Ausgabe vom Zielhost: %s":
+        "Invalid output from the target: %s",
+    "Ausgabe vom Zielhost enthaelt keine cbom.cdx.json":
+        "Output from the target contains no cbom.cdx.json",
+    "%s existiert, enthaelt aber keinen Scan; entfernen oder --rescan angeben":
+        "%s exists but holds no scan; remove it or pass --rescan",
+    "Lokaler Fehler: %s":
+        "Local error: %s",
+    "Abgebrochen":
+        "Aborted",
 }
 
 
