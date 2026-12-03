@@ -19,7 +19,9 @@ LANGS = ("de", "en")
 DEFAULT_LANG = "de"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
-ARG_IDS = frozenset(["OpenPGP-%s"])
+ARG_IDS = frozenset([
+    "OpenPGP-%s", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
+])
 
 # Texts that are identical in every language (product, standard and algorithm names). Listed so that the coverage
 # test can tell "checked, nothing to translate" from "forgotten".
@@ -30,7 +32,7 @@ NEUTRAL = frozenset([
     "Crypto++", "DKMS/Kernel", "dm-crypt", "Docker", "Docker-TLS", "Dovecot", "Dovecot IMAP/POP3-TLS",
     "enctypes: %s%s", "GitHub Token", "GitLab Token", "gitleaks", "GnuTLS", "Google API Key", "gpg", "GPGME",
     "HMAC-SHA2-256/512", "Host", "IPsec-Material", "IPsec/IKE %s", "Java-Truststore", "jitterentropy (RNG)",
-    "JSON Web Token", "JVM", "Kerberos", "Kerberos (krb5.conf)", "Kernel", "kubelet", "Kubernetes", "Kubernetes-PKI",
+    "JSON Web Token", "JVM", "Kerberos", "Kerberos (krb5.conf)", "SCRAM-SHA-256", "TLS", "Kerberos KDC", "Knot DNS", "BIND", "Unbound", "PostgreSQL", "etcd", "systemd-resolved", "on", "off", " %s", " (%s)", "%s TLS (%s)", "etcd TLS (%s)", "Kernel", "kubelet", "Kubernetes", "Kubernetes-PKI",
     "libargon2", "libb2 (BLAKE2)", "libcryptsetup", "Libgcrypt", "libkcapi (Kernel Crypto API)", "libmcrypt",
     "liboqs (Open Quantum Safe)", "libsecp256k1", "libsodium", "libssh", "libssh2", "LibTomCrypt", "libvirt",
     "libvirt-TLS", "Linux-Kernel", "LUKS %s", "Mbed TLS", "MIT Kerberos (k5crypto)", "Mozilla NSS", "Nettle",
@@ -208,8 +210,6 @@ EN = {
     "/etc/shadow nicht lesbar - Passwort-Hash-Verfahren nicht erfasst (sudo verwenden)":
         "/etc/shadow not readable - password hash schemes not recorded (use sudo)",
     "WireGuard-Konfiguration %s nicht lesbar (Root noetig)": "WireGuard configuration %s not readable (root needed)",
-    "[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel":
-        "[configs] Configurations: SSH, TLS services, VPN, LUKS, password hashes, Kerberos, kernel",
     "sshd -T lieferte keine effektive Konfiguration (Root noetig?) - nutze sshd_config":
         "sshd -T returned no effective configuration (root needed?) - using sshd_config",
     "   %d Krypto-Objekte in Dateien gefunden": "   %d crypto objects found in files",
@@ -247,7 +247,6 @@ EN = {
         "hash %s, module signing key usually RSA-4096 (distribution)",
     "%s: %d Konto(en)": "%s: %d account(s)",
     "Standard": "default",
-    "enctypes: Standard": "enctypes: default",
     "TLS-Dienst %s": "TLS service %s",
     "SSH-Dienst %s": "SSH service %s",
     "%d private Schluessel, %d vertrauenswuerdige Zertifikate": "%d private keys, %d trusted certificates",
@@ -307,6 +306,106 @@ EN = {
     "%s...(%d Zeichen)": "%s...(%d characters)",
     "libxcrypt (Passwort-Hashing)": "libxcrypt (password hashing)",
     "installiert": "installed",
+
+    # ------------------------------------------------------------------ 0009: services.py, configs.py (postfix)
+    "[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, Datenbanken, DNSSEC, Kubernetes": "[configs] Configurations: SSH, TLS services, VPN, LUKS, password hashes, Kerberos, kernel, databases, DNSSEC, Kubernetes",
+    "leer": "empty",
+    "MD5-Passwortverfahren (password_encryption/md5): auf scram-sha-256 migrieren":
+        "MD5 password scheme (password_encryption/md5): migrate to scram-sha-256",
+    "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt": "method %s (%s): plaintext password, protected only by %s",
+    "Methode %s ueber %s: Klartextpasswort, Verbindung ohne TLS moeglich":
+        "method %s over %s: plaintext password, connection without TLS possible",
+    "Methode trust fuer Netzwerkverbindungen (%s): keine Authentisierung":
+        "method trust for network connections (%s): no authentication",
+    "TLS deaktiviert (ssl = off), Dienst lauscht auf %s: Verbindungen und Passwoerter unverschluesselt":
+        "TLS disabled (ssl = off), service listens on %s: connections and passwords unencrypted",
+    "TLS deaktiviert (ssl = off), nur lokale Verbindungen": "TLS disabled (ssl = off), local connections only",
+    "TLS deaktiviert, Dienst lauscht auf %s: Verbindungen und Passwoerter unverschluesselt":
+        "TLS disabled, service listens on %s: connections and passwords unencrypted",
+    "TLS deaktiviert, nur lokale Verbindungen": "TLS disabled, local connections only",
+    "klassisch gebrochene enctypes erlaubt: %s": "classically broken enctypes allowed: %s",
+    "lokale Verbindung": "local connection",
+    "pg_hba-Methode md5: bei SCRAM-Passwoertern wird SCRAM verwendet, auf scram-sha-256 umstellen":
+        "pg_hba method md5: SCRAM is used for SCRAM passwords, switch to scram-sha-256",
+    "DNSSEC=%s": "DNSSEC=%s",
+    "caching_sha2_password (MySQL) bzw. ed25519/parsec (MariaDB)": "caching_sha2_password (MySQL) or ed25519/parsec (MariaDB)",
+    "postconf nicht verfuegbar: Postfix-Standardwerte (z. B. tls_eecdh_auto_curves) nicht aufgeloest": "postconf not available: Postfix defaults (e.g. tls_eecdh_auto_curves) not resolved",
+    "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)": "smtpd offers no TLS (smtpd_tls_security_level=%s, no certificate)",
+    "tls_eecdh_auto_curves nicht ermittelt: OpenSSL-/Postfix-Standard": "tls_eecdh_auto_curves not determined: OpenSSL/Postfix default",
+    "veraltete Protokolle nicht ausgeschlossen (%s): %s": "outdated protocols not excluded (%s): %s",
+    "%s Authentisierung (%s)": "%s authentication (%s)",
+    "%s: secrets-encryption aktiv, Konfiguration %s nicht lesbar": "%s: secrets-encryption active, configuration %s not readable",
+    "%sSchluesselaustausch: Go-Standard der etcd-Version %s - per Live-Handshake (Port 2379) bestaetigen": "%skey exchange: Go default of etcd version %s - confirm with a live handshake (port 2379)",
+    "Schluesselaustausch: Go-Standard der etcd-Version %s - per Live-Handshake (Port 2379) bestaetigen": "key exchange: Go default of etcd version %s - confirm with a live handshake (port 2379)",
+    ", Schluessel %d Bit": ", key %d bits",
+    ": MariaDB-Standard mysql_native_password ist SHA-1-basiert": ": MariaDB default mysql_native_password is SHA-1-based",
+    "Algorithmen: %s; Signierung: %s": "algorithms: %s; signing: %s",
+    "DNSSEC-Richtlinie %s (BIND)": "DNSSEC policy %s (BIND)",
+    "DNSSEC-Richtlinie (Knot DNS)": "DNSSEC policy (Knot DNS)",
+    "DNSSEC-Schluessel %s %s (Key-Tag %s)": "DNSSEC key %s %s (key tag %s)",
+    "DNSSEC-Validierung (BIND)": "DNSSEC validation (BIND)",
+    "DNSSEC-Validierung (Unbound)": "DNSSEC validation (Unbound)",
+    "DNSSEC-Validierung (systemd-resolved)": "DNSSEC validation (systemd-resolved)",
+    "DNSSEC-Validierung aus: DNS-Antworten unauthentisiert": "DNSSEC validation off: DNS answers unauthenticated",
+    "Dateibaum-Scan": "file tree scan",
+    " (Dateibaum-Scan)": " (file tree scan)",
+    "KMS-Plugin %s%s: Schluesselverwaltung extern - Verfahren des KMS pruefen": "KMS plugin %s%s: external key management - check the KMS algorithms",
+    "Kerberos-Keytab %s": "Kerberos keytab %s",
+    "Kerberos-Keytab %s nicht lesbar - enctypes nicht erfasst (sudo verwenden)": "Kerberos keytab %s not readable - enctypes not recorded (use sudo)",
+    "Kubernetes 1.32: spaete Patch-Releases ggf. mit Go 1.24 gebaut (X25519MLKEM768 statt Kyber-Draft) - beides PQ-Hybrid": "Kubernetes 1.32: late patch releases possibly built with Go 1.24 (X25519MLKEM768 instead of the Kyber draft) - both PQ hybrid",
+    "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s": "Kubernetes version unknown: Go default key exchange cannot be derived%s",
+    "Kubernetes: EncryptionConfiguration %s nicht auswertbar (Format unbekannt)": "Kubernetes: EncryptionConfiguration %s cannot be evaluated (unknown format)",
+    "Kubernetes: EncryptionConfiguration %s nicht lesbar (Root noetig?)": "Kubernetes: EncryptionConfiguration %s not readable (root needed?)",
+    "PKINIT aktiv: Zertifikate/DH der Erstanmeldung sind quantum-unsicher (RSA/ECC/DH)": "PKINIT active: certificates/DH of the initial login are quantum-vulnerable (RSA/ECC/DH)",
+    "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s": "check the plugin per user in the database (mysql.user / mysql.global_priv)%s",
+    "PostgreSQL < 12: keine TLS-Mindestversion einstellbar (TLS 1.0/1.1 moeglich)": "PostgreSQL < 12: no minimum TLS version configurable (TLS 1.0/1.1 possible)",
+    "PostgreSQL < 18 akzeptiert nur eine Kurve (ssl_ecdh_curve): kein PQ-Hybrid moeglich, Upgrade auf >= 18 mit ssl_groups einplanen": "PostgreSQL < 18 accepts only one curve (ssl_ecdh_curve): no PQ hybrid possible, plan an upgrade to >= 18 with ssl_groups",
+    "PostgreSQL-Version unbekannt: TLS-Gruppen nicht ermittelbar (Standard <18: prime256v1)": "PostgreSQL version unknown: TLS groups cannot be determined (default <18: prime256v1)",
+    "PostgreSQL: hba_file %s hat keinen pg_hba-Namen - nicht nach raw/ kopiert": "PostgreSQL: hba_file %s has no pg_hba name - not copied to raw/",
+    "PostgreSQL: pg_hba.conf zu %s nicht lesbar (Root noetig?)": "PostgreSQL: pg_hba.conf for %s not readable (root needed?)",
+    "Ressourcen": "resources",
+    "Schluessel: %s; Zonen: %s": "keys: %s; zones: %s",
+    "Schluesselaustausch aus Kubernetes-Version abgeleitet (Go-Standard) - per Live-Handshake bestaetigen": "key exchange derived from the Kubernetes version (Go default) - confirm with a live handshake",
+    "Schreib-Provider %s%s%s; weitere: %s": "write provider %s%s%s; others: %s",
+    "Schreib-Provider %s, Schluessel %d Bit; weitere: %s": "write provider %s, key %d bits; others: %s",
+    "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert": "write provider identity: %s stored unencrypted in etcd",
+    "Secrets unverschluesselt in etcd gespeichert (kein --encryption-provider-config)": "secrets stored unencrypted in etcd (no --encryption-provider-config)",
+    "Standard (Build-abhaengig, meist no)": "default (build-dependent, usually no)",
+    "Standard-Authentisierungsplugin nicht konfiguriert (%s-Standard: %s)": "default authentication plugin not configured (%s default: %s)",
+    "Standard-Authentisierungsplugin: %s": "default authentication plugin: %s",
+    "TLS-Gruppen nicht konfiguriert: OpenSSL-Standard der Bibliothek (mit OpenSSL >= 3.5 X25519MLKEM768) - siehe OpenSSL-Systemrichtlinie bzw. Live-Handshake": "TLS groups not configured: OpenSSL default of the library (X25519MLKEM768 with OpenSSL >= 3.5) - see the OpenSSL system policy or the live handshake",
+    "TLS-Mindestversion %s erlaubt veraltete Protokolle (TLS 1.0/1.1)": "minimum TLS version %s allows outdated protocols (TLS 1.0/1.1)",
+    "Teilscan scan_dnssec fehlgeschlagen: %s": "Partial scan scan_dnssec failed: %s",
+    "Validierung %s; Vertrauensanker: %s": "validation %s; trust anchors: %s",
+    "Vertrauensanker der Root-Zone (RSA): Migration durch IANA/Root-Zone-Betreiber": "root zone trust anchor (RSA): migration by IANA/the root zone operators",
+    "Zone %s, %s (Flags %s), %s": "zone %s, %s (flags %s), %s",
+    "aescbc: von Kubernetes wegen Padding-Oracle-Anfaelligkeit nicht empfohlen - secretbox oder KMS v2": "aescbc: not recommended by Kubernetes because of padding-oracle weakness - secretbox or KMS v2",
+    "aesgcm: Schluessel muss alle 200.000 Schreibvorgaenge rotiert werden": "aesgcm: key must be rotated every 200,000 writes",
+    "aktiv": "active",
+    "an": "on",
+    "dnssec-validation %s; Vertrauensanker: %s": "dnssec-validation %s; trust anchors: %s",
+    "eingebauter Root-KSK": "built-in root KSK",
+    "enctypes nicht ermittelt (%s)": "enctypes not determined (%s)",
+    "enctypes: %s": "enctypes: %s",
+    "etcd-Verschluesselung %s (%s)": "etcd encryption %s (%s)",
+    "etcd-Verschluesselung secrets (kube-apiserver)": "etcd encryption secrets (kube-apiserver)",
+    "force_pqc aktiv: nur PQC-Gruppen erlaubt": "force_pqc active: only PQC groups allowed",
+    "kein --encryption-provider-config: Provider identity": "no --encryption-provider-config: provider identity",
+    "kein ssl_cert konfiguriert: MariaDB < 11.4 bietet dann kein TLS an (ab 11.4 automatisches Zertifikat) - Version und have_ssl pruefen": "no ssl_cert configured: MariaDB < 11.4 then offers no TLS (automatic certificate from 11.4) - check the version and have_ssl",
+    "keine erkannt": "none detected",
+    "keiner": "none",
+    "klist fehlt": "klist missing",
+    "klist nicht installiert - enctypes der Keytab %s nicht erfasst": "klist not installed - enctypes of keytab %s not recorded",
+    "konfiguriert": "configured",
+    "nicht aktiv": "not active",
+    "nicht lesbar": "not readable",
+    "password_encryption=%s; pg_hba: %s": "password_encryption=%s; pg_hba: %s",
+    "require_secure_transport nicht gesetzt: unverschluesselte Verbindungen erlaubt": "require_secure_transport not set: unencrypted connections allowed",
+    "ssl_ecdh_curve=%s ungueltig: PostgreSQL < 18 akzeptiert nur eine klassische Kurve (TLS startet so nicht)": "ssl_ecdh_curve=%s invalid: PostgreSQL < 18 accepts only one classical curve (TLS does not start like this)",
+    "supported_enctypes nicht gesetzt: MIT-Standard (AES) angenommen": "supported_enctypes not set: MIT default (AES) assumed",
+    "supported_enctypes: %s; master_key_type: %s": "supported_enctypes: %s; master_key_type: %s",
+    "tls_version erlaubt TLS 1.0/1.1: %s": "tls_version allows TLS 1.0/1.1: %s",
+    "Kerberos KDC (%s)": "Kerberos KDC (%s)",
 }
 
 # Fixed texts of the report and CLI themselves (headings, column names, sentences). Used only by ``Translator()``
@@ -521,7 +620,7 @@ UI = {
 
 def _template_rx(msgid):
     parts = re.split(r"(%s|%d)", msgid)
-    rx = "".join("(.+?)" if p == "%s" else r"(\d+)" if p == "%d" else re.escape(p) for p in parts)
+    rx = "".join("(.*?)" if p == "%s" else r"(\d+)" if p == "%d" else re.escape(p) for p in parts)
     return re.compile(r"\A" + rx + r"\Z", re.S)
 
 
@@ -587,7 +686,7 @@ class Translator:
             if m:
                 args = list(m.groups())
                 if msgid in ARG_IDS:
-                    args = [self.catalog.get(g, g) for g in args]
+                    args = [a if a is not None else g for a, g in zip((self._lookup(g, depth + 1) for g in args), args)]
                 return self._fill(self.catalog[msgid], args)
         return None
 

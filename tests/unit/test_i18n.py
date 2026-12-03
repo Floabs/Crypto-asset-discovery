@@ -185,12 +185,14 @@ def user_facing_literals():
                         hits += _tmpl(n.args[0])
                     if name == "t" and n.args and f in ("output.py", "cli.py"):
                         ui_hits += _tmpl(n.args[0])
-                    if name == "append" and isinstance(n.func, ast.Attribute):
+                    if name in ("_add_flags", "_set_broken") and len(n.args) >= 2:
+                        hits += _tmpl(n.args[1])
+                    if name in ("append", "insert") and isinstance(n.func, ast.Attribute) and n.args:
                         v = n.func.value
                         tgt = getattr(v, "id", None) or (isinstance(v, ast.Subscript) and getattr(v.slice, "value", None))
-                        if tgt == "flags":
-                            hits += _tmpl(n.args[0])
-                    if name in ("_proto", "add") and len(n.args) >= 2:
+                        if isinstance(tgt, str) and tgt.endswith("flags"):
+                            hits += _tmpl(n.args[-1])
+                    if name in ("_proto", "add", "_cfg") and len(n.args) >= 2:
                         hits += _tmpl(n.args[1])
                     hits += [s for k in n.keywords if k.arg in KW for s in _tmpl(k.value)]
                 elif isinstance(n, ast.Dict):
@@ -217,7 +219,7 @@ def user_facing_literals():
                             hits += [s for e in n.value.elts for i in idx for s in _tmpl(e.elts[i])]
                         else:
                             hits += _tmpl(n.value)
-                elif isinstance(n, ast.FunctionDef) and n.name in ("redact", "hint"):   # purpose/user/hint helpers
+                elif isinstance(n, ast.FunctionDef) and n.name in ("redact", "hint", "_tls_flags"):   # purpose/user/hint helpers
                     hits += [s for r in ast.walk(n) if isinstance(r, ast.Return) for s in _tmpl(r.value)]
             for s in hits:
                 found.setdefault(s, rel)
@@ -242,7 +244,8 @@ def _classifier_corpus():
     aes-128-cbc aes aes256-ctr camellia-256-cbc aria-128-gcm 3des des-cbc3-sha des blowfish cast5 idea rc2 seed twofish
     serpent sm4 umac-64 umac-128 hmac-md5 hmac-sha1 hmac-sha2-256 hmac-sha2-512 poly1305 gmac cmac kmac yescrypt argon2
     scrypt bcrypt sha512crypt sha256crypt md5crypt descrypt pbkdf2 hkdf tls1-prf md4 md5 sha3-256 sha3-512 shake128
-    sha224 sha256 sha384 sha512 sha1 ripemd160 blake2b blake3 keccak sm3 whirlpool streebog drbg""".split()
+    sha224 sha256 sha384 sha512 sha1 ripemd160 blake2b blake3 keccak sm3 whirlpool streebog drbg scram-sha-256 scram-sha-1
+    mysql_native_password caching_sha2_password secretbox""".split()
     out = [c for c in (classify(n) for n in names) if c]
     assert len(out) > 100
     return out
@@ -289,7 +292,8 @@ def test_no_stale_catalogue_entries():
         for sep in SEPARATORS:
             known.update(s.split(sep))
     # composed at runtime from two message ids (kerberos details: "enctypes: %s%s" % ("Standard", "..."))
-    known |= {"enctypes: Standard", "%s: %d Konto(en)"}
+    known |= {"%s: %d Konto(en)", "Schreib-Provider %s, Schluessel %d Bit; weitere: %s",
+              "Schluesselaustausch: Go-Standard der etcd-Version %s - per Live-Handshake (Port 2379) bestaetigen"}
     stale = sorted(k for k in ALL if k not in known)
     assert not stale, "catalogue entries that no code produces any more: %r" % stale
 
@@ -508,3 +512,32 @@ def test_default_language_ignores_locale(tmp_path):
     r = _run(["-o", str(out), "-m", "configs", "--no-probe"], env={"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
     assert r.returncode in (0, 2), r.stderr
     assert "## 2. Migrationsprioritaeten" in (out / "report.md").read_text()
+
+
+# ------------------------------------------------------------------------------------------------ service fixtures
+def _service_scenarios():
+    import inspect
+    import test_services
+    return [(n, f) for n, f in sorted(vars(test_services).items()) if n.startswith("test_") and callable(f)
+            and set(inspect.signature(f).parameters) <= {"ctx", "tmp_path", "monkeypatch"}
+            and "ctx" in inspect.signature(f).parameters]
+
+
+@pytest.mark.parametrize("name,fn", _service_scenarios(), ids=lambda x: x if isinstance(x, str) else "")
+def test_service_findings_render_without_german(name, fn, tmp_path, monkeypatch):
+    """Every scenario of the service scanners (0009), rendered as English report and CSV: no German left."""
+    import inspect
+    from pqcinv.core import Context
+    c = Context(str(tmp_path / "out"), roots=None, probe_network=False, lang="en")
+    try:
+        kw = {"ctx": c, "tmp_path": tmp_path / "root", "monkeypatch": monkeypatch}
+        (tmp_path / "root").mkdir()
+        fn(**{k: kw[k] for k in inspect.signature(fn).parameters})
+        output.prioritize(c)
+        rep = output.build_report(c, "c.json")
+        output.write_csv(c, str(tmp_path / "f.csv"))
+        txt = rep + (tmp_path / "f.csv").read_text(encoding="utf-8")
+    finally:
+        c.cleanup()
+    left = sorted({m.group(0) for m in GERMAN.finditer(txt)})
+    assert not left, [ln for ln in txt.splitlines() if GERMAN.search(ln)][:10]
