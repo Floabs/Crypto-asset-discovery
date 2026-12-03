@@ -59,3 +59,39 @@ cat > "$R"/etc/krb5kdc/kdc.conf <<'X'
   supported_enctypes = aes256-cts-hmac-sha1-96:normal arcfour-hmac:normal
  }
 X
+
+# 0011: Dovecot, Exim, OpenLDAP, Redis, MongoDB (configuration files only, nothing installed or started)
+mkdir -p "$R"/etc/dovecot/conf.d "$R"/etc/exim "$R"/etc/openldap "$R"/etc/redis
+cat > "$R"/etc/dovecot/dovecot.conf <<'Y'
+ssl = required
+ssl_curve_list = X25519MLKEM768:X25519
+auth_mechanisms = plain cram-md5
+!include conf.d/*.conf
+Y
+printf 'passdb {\n  driver = sql\n  args = /etc/dovecot/dovecot-sql.conf.ext\n}\n' > "$R"/etc/dovecot/conf.d/10-auth.conf
+printf 'connect = host=db user=mail password=E2eDovecotDbPw0011\ndefault_pass_scheme = SSHA512\n' \
+  > "$R"/etc/dovecot/dovecot-sql.conf.ext
+chmod 0600 "$R"/etc/dovecot/dovecot-sql.conf.ext
+cat > "$R"/etc/exim/exim.conf <<'Y'
+tls_certificate = /etc/exim/exim.crt
+tls_eccurve = prime256v1
+begin authenticators
+plain:
+  driver = plaintext
+  public_name = PLAIN
+Y
+cat > "$R"/etc/openldap/slapd.conf <<'Y'
+TLSCertificateFile /etc/openldap/cert.pem
+TLSProtocolMin 3.1
+database mdb
+rootpw E2eSlapdRootPw0011
+Y
+chmod 0600 "$R"/etc/openldap/slapd.conf
+cat > "$R"/etc/redis/redis.conf <<'Y'
+bind 0.0.0.0
+port 6379
+requirepass E2eRedisPw0011
+user app on >E2eRedisAclPw0011 ~* +@all
+Y
+chmod 0640 "$R"/etc/redis/redis.conf
+printf 'net:\n  bindIpAll: true\nsecurity:\n  authorization: enabled\n' > "$R"/etc/mongod.conf
