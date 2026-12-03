@@ -1,0 +1,575 @@
+"""Text layer for human-readable output (report.md, findings.csv values, console, --help).
+
+Model (gettext style, stdlib only): the source language is German. Every user-facing German text in the code is a
+message id; a catalogue maps it to its translation. Scanners and the classifier keep producing German text and
+``Translator.text`` translates it when the report is rendered, so machine-readable output (CBOM, summary.json) stays
+language-neutral and the scanners need no change to gain a language.
+
+Lookup order in ``Translator.text``:
+  1. exact message id
+  2. templates: message ids with ``%s``/``%d`` placeholders; captured values are translated recursively when they
+     are message ids themselves, otherwise passed through unchanged (paths, names, tool output)
+  3. compound texts joined with "; ", " / " or ", " are translated piece by piece
+Anything that still does not match is returned unchanged (German): a missing entry never breaks a scan.
+tests/unit/test_i18n.py fails when a German text that can reach the report has no entry.
+"""
+import re
+
+LANGS = ("de", "en")
+DEFAULT_LANG = "de"
+SEPARATORS = ("; ", " / ", ", ")
+
+# Texts that are identical in every language (product, standard and algorithm names). Listed so that the coverage
+# test can tell "checked, nothing to translate" from "forgotten".
+NEUTRAL = frozenset([
+    "", "%d s", "%s %s", "%s (%s)", "%s / %s", "%s TLS", "%s, PBKDF %s, Version %s", "%s: %s", "***", "-",
+    "; allow_weak_crypto=true!", "allow_weak_crypto=true!", "?", "`%s` (CycloneDX 1.6)", "AES-256 (CNSA 2.0)", "AES-256 (CNSA 2.0)-GCM",
+    "Apache httpd", "apk", "APT", "APT/gpgv", "AWS Access Key", "AWS-LC", "Botan", "CBOM", "certbot -> Webserver",
+    "Crypto++", "DKMS/Kernel", "dm-crypt", "Docker", "Docker-TLS", "Dovecot", "Dovecot IMAP/POP3-TLS",
+    "enctypes: %s%s", "GitHub Token", "GitLab Token", "gitleaks", "GnuTLS", "Google API Key", "gpg", "GPGME",
+    "HMAC-SHA2-256/512", "Host", "IPsec-Material", "IPsec/IKE %s", "Java-Truststore", "jitterentropy (RNG)",
+    "JSON Web Token", "JVM", "Kerberos", "Kerberos (krb5.conf)", "Kernel", "kubelet", "Kubernetes", "Kubernetes-PKI",
+    "libargon2", "libb2 (BLAKE2)", "libcryptsetup", "Libgcrypt", "libkcapi (Kernel Crypto API)", "libmcrypt",
+    "liboqs (Open Quantum Safe)", "libsecp256k1", "libsodium", "libssh", "libssh2", "LibTomCrypt", "libvirt",
+    "libvirt-TLS", "Linux-Kernel", "LUKS %s", "Mbed TLS", "MIT Kerberos (k5crypto)", "Mozilla NSS", "Nettle",
+    "Nettle (hogweed, Public-Key)", "nginx", "ntlm auth=%s, server min protocol=%s", "OK", "OpenAI/Anthropic API Key",
+    "OpenPGP %s %s", "OpenSSH", "OpenSSH-Client (ssh)", "OpenSSH-Server (sshd)", "OpenSSL", "OpenSSL libcrypto",
+    "OpenSSL libssl", "OpenVPN", "OpenVPN %s", "P1", "p11-kit (PKCS#11)", "pacman", "pacman-key", "PAM/login",
+    "PKI-Material", "Postfix", "Postfix SMTP-TLS", "pqc-inventory %s", "Python requests", "REDACTED (gitleaks)",
+    "root", "RPM (dnf)", "RPM (dnf/yum/zypper)", "RPM (zypper)", "RSA < 2048 Bit", "Samba", "Samba (smb.conf)",
+    "scrypt/bcrypt", "Slack Token", "ssh", "SSH-Public-Key", "sshd", "Status", "Stripe Secret Key", "strongSwan",
+    "TLS-Material", "tor", "TPM2 TSS", "VPN-Material", "WireGuard", "WireGuard %s", "WireGuard PrivateKey", "wolfSSL",
+    "yescrypt/Argon2id", "zypper",
+])
+
+EN = {
+    # ------------------------------------------------------------------ classifier: status, basis, priority labels
+    "klassisch gebrochen": "classically broken",
+    "quantum-unsicher": "quantum-vulnerable",
+    "veraltet": "legacy",
+    "PQ-Hybrid (quantum-resistent)": "PQ hybrid (quantum-resistant)",
+    "quantum-resistent": "quantum-resistant",
+    "unbekannt": "unknown",
+    "gitterbasiert (Modul-Gitter)": "lattice-based (module lattice)",
+    "gitterbasiert (NTRU-Gitter)": "lattice-based (NTRU lattice)",
+    "gitterbasiert (unstrukturiert)": "lattice-based (unstructured)",
+    "hashbasiert": "hash-based",
+    "codebasiert": "code-based",
+    "klassisch (Faktorisierung/dlog)": "classical (factoring/dlog)",
+    "symmetrisch/Hash": "symmetric/hash",
+    "P1 kritisch": "P1 critical",
+    "P2 hoch": "P2 high",
+    "P3 mittel": "P3 medium",
+    "P4 niedrig": "P4 low",
+
+    # ------------------------------------------------------------------ classifier: advisories
+    "Gitterbasiert (Modul-LWE/SIS): seit 2026-11 existiert ein theoretischer quasi-polynomieller Quantenangriff; "
+    "fuer genormte Parameter derzeit weit von praktisch. Hoechste Stufe (ML-KEM-1024/ML-DSA-87), Hybride mit anderer "
+    "mathematischer Basis und Krypto-Agilitaet einplanen":
+        "Lattice-based (module LWE/SIS): since 2026-11 a theoretical quasi-polynomial quantum attack exists; for the "
+        "standardised parameters it is currently far from practical. Plan for the highest level "
+        "(ML-KEM-1024/ML-DSA-87), hybrids with a different mathematical basis and crypto-agility",
+    "Gitterbasiert (NTRU): strukturiertes Gitter, Einfluss der Modul-Gitter-Ergebnisse von 2026-11 noch ungeklaert - "
+    "beobachten, Krypto-Agilitaet einplanen":
+        "Lattice-based (NTRU): structured lattice, impact of the 2026-11 module-lattice results still unclear - "
+        "monitor, plan for crypto-agility",
+    "Hybrid klassisch + Gitter: schuetzt gegen klassische Gitter-Fortschritte, gegen Quanten-angreifer traegt nur der "
+    "Gitteranteil; Krypto-Agilitaet einplanen":
+        "Hybrid classical + lattice: protects against classical lattice advances, against quantum attackers only the "
+        "lattice part holds; plan for crypto-agility",
+    "Hashbasiert: Sicherheit beruht nur auf der Hashfunktion, von den Gitter-Ergebnissen 2026-11 nicht betroffen - "
+    "bevorzugt fuer langlebige Signaturen, Firmware und Vertrauensanker":
+        "Hash-based: security rests only on the hash function, not affected by the 2026-11 lattice results - "
+        "preferred for long-lived signatures, firmware and trust anchors",
+    "Codebasiert: von den Gitter-Ergebnissen 2026-11 nicht betroffen - Alternative zu ML-KEM":
+        "Code-based: not affected by the 2026-11 lattice results - alternative to ML-KEM",
+    "Unstrukturiertes Gitter (LWE): von den Modul-Gitter-Ergebnissen 2026-11 nicht betroffen":
+        "Unstructured lattice (LWE): not affected by the 2026-11 module-lattice results",
+
+    # ------------------------------------------------------------------ classifier: recommendations
+    "ML-KEM (FIPS 203), moeglichst ML-KEM-1024, Uebergang hybrid: X25519MLKEM768 (TLS, OpenSSL >= 3.5) bzw. "
+    "mlkem768x25519-sha256 (OpenSSH >= 9.9), krypto-agil umsetzen":
+        "ML-KEM (FIPS 203), preferably ML-KEM-1024, hybrid transition: X25519MLKEM768 (TLS, OpenSSL >= 3.5) or "
+        "mlkem768x25519-sha256 (OpenSSH >= 9.9), implement crypto-agile",
+    "ML-DSA (FIPS 204), moeglichst ML-DSA-87, langlebige Signaturen/Vertrauensanker: SLH-DSA (FIPS 205), "
+    "Code-/Firmware-Signatur: LMS/XMSS (SP 800-208)":
+        "ML-DSA (FIPS 204), preferably ML-DSA-87, long-lived signatures/trust anchors: SLH-DSA (FIPS 205), "
+        "code/firmware signing: LMS/XMSS (SP 800-208)",
+    "SHA-384/SHA-512 oder SHA3-384/512 (CNSA 2.0)": "SHA-384/SHA-512 or SHA3-384/512 (CNSA 2.0)",
+    "Sofort ersetzen - bereits klassisch unsicher": "Replace immediately - already classically insecure",
+    "Sofort ersetzen - bereits klassisch unsicher (Kollisionen praktisch)":
+        "Replace immediately - already classically insecure (practical collisions)",
+    "PQC-Standard FIPS 203": "PQC standard FIPS 203",
+    "PQC-Standard FIPS 204": "PQC standard FIPS 204",
+    "hoechste Stufe ML-KEM-1024 bevorzugen": "prefer the highest level ML-KEM-1024",
+    "hoechste Stufe ML-DSA-87 bevorzugen": "prefer the highest level ML-DSA-87",
+    "Parametersatz pruefen (ML-KEM-1024)": "check the parameter set (ML-KEM-1024)",
+    "Parametersatz pruefen (ML-DSA-87)": "check the parameter set (ML-DSA-87)",
+    "PQC-Standard FIPS 205 (hashbasiert, nicht Teil von CNSA 2.0)":
+        "PQC standard FIPS 205 (hash-based, not part of CNSA 2.0)",
+    "Zustandsbehaftete hashbasierte Signatur (SP 800-208, CNSA 2.0 fuer Firmware/Software)":
+        "Stateful hash-based signature (SP 800-208, CNSA 2.0 for firmware/software)",
+    "PQC (FIPS 206, Entwurf; nicht Teil von CNSA 2.0)": "PQC (FIPS 206, draft; not part of CNSA 2.0)",
+    "PQC-KEM auf unstrukturiertem Gitter (nicht NIST-standardisiert)":
+        "PQC KEM on an unstructured lattice (not NIST-standardised)",
+    "PQC-KEM (nicht NIST-standardisiert)": "PQC KEM (not NIST-standardised)",
+    "PQC-KEM (nicht NIST-standardisiert); ML-KEM-1024 bzw. Hybrid":
+        "PQC KEM (not NIST-standardised); ML-KEM-1024 or hybrid",
+    "Codebasierter PQC-KEM (HQC: 2025 von NIST als zweiter KEM ausgewaehlt, Norm in Arbeit; nicht Teil von CNSA 2.0)":
+        "Code-based PQC KEM (HQC: selected by NIST in 2025 as second KEM, standard in progress; "
+        "not part of CNSA 2.0)",
+    "Schluessellaenge pruefen": "check the key length",
+    "AES-256 (CNSA 2.0) (Grover: effektiv 64 Bit)": "AES-256 (CNSA 2.0) (Grover: effectively 64 bits)",
+    "UMAC-128 oder HMAC-SHA2-512": "UMAC-128 or HMAC-SHA2-512",
+    "Gut - Hybrid-Verfahren": "Good - hybrid scheme",
+    "langfristig ML-KEM-1024 (CNSA 2.0)": "long-term ML-KEM-1024 (CNSA 2.0)",
+    "ECB-Modus vermeiden (keine Semantische Sicherheit)": "avoid ECB mode (no semantic security)",
+    "64-Bit-Block/veraltet": "64-bit block/legacy",
+
+    # ------------------------------------------------------------------ priority reasons (output.prioritize)
+    "gitterbasierte PQC unter hoechster Stufe - Reserve wegen Gitter-Ergebnissen 2026-11: "
+    "ML-KEM-1024/ML-DSA-87 bzw. Krypto-Agilitaet einplanen":
+        "lattice-based PQC below the highest level - margin reduced by the 2026-11 lattice results: plan for "
+        "ML-KEM-1024/ML-DSA-87 or crypto-agility",
+    "langlebige Signatur nur gitterbasiert - fuer Vertrauensanker/Firmware hashbasierte Alternative (SLH-DSA, "
+    "LMS/XMSS) bzw. Hybrid mit anderer Basis pruefen":
+        "long-lived signature only lattice-based - for trust anchors/firmware consider a hash-based alternative "
+        "(SLH-DSA, LMS/XMSS) or a hybrid with a different basis",
+    "Test-/Beispielmaterial aus Softwarepaket (nicht produktiv, ggf. entfernen)":
+        "test/sample material from a software package (not productive, remove if possible)",
+    "Vertrauensanker/Keyring - Migration durch CA bzw. Distribution":
+        "trust anchor/keyring - migration by the CA or distribution",
+    "eigene/eingebettete Public-Key-Krypto - nur durch Hersteller/Neubau migrierbar":
+        "own/embedded public-key crypto - migratable only by the vendor/a rebuild",
+    "eigene/eingebettete Implementierung veralteter Verfahren (MD5/SHA-1/DES ...)":
+        "own/embedded implementation of outdated algorithms (MD5/SHA-1/DES ...)",
+    "eigene/eingebettete symmetrische Krypto/Hashes": "own/embedded symmetric crypto/hashes",
+    "Secret in Test-/Beispieldatei": "secret in a test/sample file",
+    "Secret im Klartext, weltlesbar": "plaintext secret, world-readable",
+    "Secret im Klartext": "plaintext secret",
+    "privater Schluessel fuer alle Benutzer lesbar": "private key readable by all users",
+    "klassisch gebrochenes Verfahren in Verwendung": "classically broken algorithm in use",
+    "klassisch gebrochenes Verfahren aktiviert (nicht bevorzugt / Dienst nicht aktiv)":
+        "classically broken algorithm enabled (not preferred / service not active)",
+    "Schluesselaustausch ohne PQC an erreichbarem Dienst (Harvest-now-decrypt-later)":
+        "key exchange without PQC on a reachable service (harvest-now-decrypt-later)",
+    "Schluesselaustausch ohne PQC (Harvest-now-decrypt-later)": "key exchange without PQC (harvest-now-decrypt-later)",
+    "Schluesselaustausch PQ-Hybrid, Authentisierung noch klassisch (RSA/ECC)":
+        "key exchange PQ hybrid, authentication still classical (RSA/ECC)",
+    "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)": "not CNSA 2.0 compliant (AES-256/SHA-384 required)",
+    "Vertrauensanker im CA-Store - Migration durch CA/Distribution":
+        "trust anchor in the CA store - migration by the CA/distribution",
+    "quantum-unsicheres Zertifikat mit Gueltigkeit ueber 2030": "quantum-vulnerable certificate valid beyond 2030",
+    "quantum-unsicheres Zertifikat (bei Erneuerung migrieren)": "quantum-vulnerable certificate (migrate on renewal)",
+    "quantum-unsicherer Schluessel eines Dienstes": "quantum-vulnerable key of a service",
+    "quantum-unsicherer Benutzer-/sonstiger Schluessel": "quantum-vulnerable user/other key",
+    "quantum-unsicherer oeffentlicher Schluessel": "quantum-vulnerable public key",
+    "quantum-unsicheres Verfahren konfiguriert": "quantum-vulnerable algorithm configured",
+    "veraltet bzw. nicht CNSA-2.0-konform": "legacy or not CNSA 2.0 compliant",
+    "veraltetes Verfahren": "legacy algorithm",
+
+    # ------------------------------------------------------------------ scanners: flags
+    "kein PQ-/Hybrid-Schluesselaustausch angeboten (Harvest-now-decrypt-later)":
+        "no PQ/hybrid key exchange offered (harvest-now-decrypt-later)",
+    "PQ-Hybrid vorhanden, aber nicht bevorzugt": "PQ hybrid available but not preferred",
+    "klassisch gebrochene Verfahren aktiviert: %s": "classically broken algorithms enabled: %s",
+    "PresharedKey gesetzt: symmetrische PSK-Schicht schuetzt vor Harvest-now-decrypt-later":
+        "PresharedKey set: symmetric PSK layer protects against harvest-now-decrypt-later",
+    "akzeptiert X25519MLKEM768 (PQ-Hybrid), wenn vom Client angeboten":
+        "accepts X25519MLKEM768 (PQ hybrid) when offered by the client",
+    "PQ-Hybrid-Unterstuetzung nicht pruefbar (lokales OpenSSL < 3.5)":
+        "PQ hybrid support not testable (local OpenSSL < 3.5)",
+    "abgelaufen": "expired",
+    "gueltig ueber 2030 hinaus (CNSA-2.0-Frist)": "valid beyond 2030 (CNSA 2.0 deadline)",
+    "privater Schluessel weltlesbar!": "private key world-readable!",
+    "unverschluesselt gespeichert": "stored unencrypted",
+    "geheimer Schluessel vorhanden": "secret key present",
+
+    # ------------------------------------------------------------------ scanners: notes and console
+    "HINWEIS: %s": "NOTE: %s",
+    "Ausgabe nach %s": "Output to %s",
+    "Abgebrochen in Modul %s": "Aborted in module %s",
+    "Modul %s fehlgeschlagen: %s": "Module %s failed: %s",
+    "Teilscan %s fehlgeschlagen: %s": "Partial scan %s failed: %s",
+    "Keine bekannte Paketdatenbank gefunden (dpkg/rpm/pacman/apk) - Paketzuordnung entfaellt":
+        "No known package database found (dpkg/rpm/pacman/apk) - no package attribution",
+    "Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer Benutzer und "
+    "'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory":
+        "Not started as root: /etc/shadow, other users' home directories, other users' private keys and 'sshd -T' "
+        "are not fully visible. Recommendation: sudo pqc-inventory",
+    "[report] Einstufung, CBOM und Report": "[report] Classification, CBOM and report",
+    "/etc/shadow nicht lesbar - Passwort-Hash-Verfahren nicht erfasst (sudo verwenden)":
+        "/etc/shadow not readable - password hash schemes not recorded (use sudo)",
+    "WireGuard-Konfiguration %s nicht lesbar (Root noetig)": "WireGuard configuration %s not readable (root needed)",
+    "[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel":
+        "[configs] Configurations: SSH, TLS services, VPN, LUKS, password hashes, Kerberos, kernel",
+    "sshd -T lieferte keine effektive Konfiguration (Root noetig?) - nutze sshd_config":
+        "sshd -T returned no effective configuration (root needed?) - using sshd_config",
+    "   %d Krypto-Objekte in Dateien gefunden": "   %d crypto objects found in files",
+    "[keys] Schluessel, Zertifikate, Keystores (nur Metadaten)": "[keys] Keys, certificates, keystores (metadata only)",
+    "Handshake-Pruefung lauschender Dienste deaktiviert (--no-probe)":
+        "Handshake check of listening services disabled (--no-probe)",
+    "Ohne Root sind nur eigene Prozesse in /proc sichtbar": "Without root only own processes are visible in /proc",
+    "Prozesse nutzen eine bereits ersetzte (geloeschte) Version einer Krypto-Bibliothek - nach Updates neu starten: %s":
+        "Processes use an already replaced (deleted) version of a crypto library - restart after updates: %s",
+    "[runtime] Laufzeit: lauschende Dienste und Prozesse mit Krypto-Bibliotheken":
+        "[runtime] Runtime: listening services and processes with crypto libraries",
+    "   %d moegliche Secrets": "   %d possible secrets",
+    "[secrets] Secrets (redigiert)": "[secrets] Secrets (redacted)",
+    "gitleaks nicht installiert - eingebaute Regeln verwendet": "gitleaks not installed - using built-in rules",
+    "   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto":
+        "   %d ELF files checked, %d link crypto libraries, %d with own/embedded crypto",
+    "   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)": "   %d crypto packages from the syft SBOM (non-Debian)",
+    "[binaries] Binaries: Linkage an Krypto-Bibliotheken und eingebettete Krypto (Konstanten-Suche)":
+        "[binaries] Binaries: linkage to crypto libraries and embedded crypto (constant search)",
+    "[libs] Krypto-Bibliotheken und unterstuetzte Verfahren": "[libs] Crypto libraries and supported algorithms",
+    "[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete":
+        "[sbom] SBOM with syft (all package ecosystems) -> crypto packages",
+    "syft lieferte keine SBOM": "syft returned no SBOM",
+    "syft nicht installiert - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst "
+    "(install.sh installiert syft)":
+        "syft not installed - crypto packages from pip/npm/Maven/Go recorded by file system heuristics only "
+        "(install.sh installs syft)",
+
+    # ------------------------------------------------------------------ scanners: names, purposes, roles, details
+    "OpenSSL-Systemrichtlinie": "OpenSSL system policy",
+    "alle OpenSSL-Anwendungen": "all OpenSSL applications",
+    "Passwort-Hashes (/etc/shadow)": "password hashes (/etc/shadow)",
+    "Kernel-Modulsignatur": "kernel module signing",
+    "Hash %s, Modulsignatur-Schluessel i. d. R. RSA-4096 (Distribution)":
+        "hash %s, module signing key usually RSA-4096 (distribution)",
+    "%s: %d Konto(en)": "%s: %d account(s)",
+    "Standard": "default",
+    "enctypes: Standard": "enctypes: default",
+    "TLS-Dienst %s": "TLS service %s",
+    "SSH-Dienst %s": "SSH service %s",
+    "%d private Schluessel, %d vertrauenswuerdige Zertifikate": "%d private keys, %d trusted certificates",
+    "Beispiel aus Doku": "example from documentation",
+    "Bekannte SSH-Server": "known SSH servers",
+    "bekannter SSH-Server": "known SSH server",
+    "Gebuendelter CA-Store": "bundled CA store",
+    "GnuPG-Benutzerschluessel": "GnuPG user key",
+    "Keyring der Paketverwaltung": "package manager keyring",
+    "Let's-Encrypt-Zertifikat/-Schluessel": "Let's Encrypt certificate/key",
+    "SSH-Benutzerschluessel": "SSH user key",
+    "SSH-Host-Schluessel": "SSH host key",
+    "SSH-Login-Berechtigung": "SSH login authorisation",
+    "Secure-Boot-MOK (Modulsignatur)": "Secure Boot MOK (module signing)",
+    "Selbstsigniertes Default-Zertifikat (ssl-cert)": "self-signed default certificate (ssl-cert)",
+    "Signaturpruefung von Paketquellen": "signature check of package sources",
+    "System-TLS (OpenSSL/GnuTLS)": "system TLS (OpenSSL/GnuTLS)",
+    "System-TLS (OpenSSL/GnuTLS/NSS)": "system TLS (OpenSSL/GnuTLS/NSS)",
+    "System-Zertifikatsspeicher": "system certificate store",
+    "Tor-Identitaet": "Tor identity",
+    "Vertrauensanker (Mozilla-CA-Store)": "trust anchor (Mozilla CA store)",
+    "Zugelassene SSH-Login-Schluessel": "authorised SSH login keys",
+    "ssh (Client)": "ssh (client)",
+    "sshd (Benutzer-Login)": "sshd (user login)",
+    "sshd (OpenSSH-Server)": "sshd (OpenSSH server)",
+    "Apache/Nginx/Postfix (Default)": "Apache/Nginx/Postfix (default)",
+    "Test-/Beispielmaterial (oeffentlich bekannt)": "test/sample material (publicly known)",
+    "OpenPGP-%s": "OpenPGP %s",
+    "Hauptschluessel": "primary key",
+    "Unterschluessel": "subkey",
+    "Standardpasswort/leer": "default/empty password",
+    "passwortgeschuetzt": "password-protected",
+    "passwortgeschuetzt (Inhalt nicht geprueft)": "password-protected (content not checked)",
+    "ohne Passwort": "without password",
+    "klist nicht installiert": "klist not installed",
+    "verschluesselt (Typ ohne Passwort nicht lesbar)": "encrypted (type not readable without password)",
+    "Go-Binary (statisch gelinkte Go-Kryptographie)": "Go binary (statically linked Go cryptography)",
+    "Krypto-Konstanten trotz dynamischer Krypto-Bibliothek (Teil-Implementierung)":
+        "crypto constants despite a dynamic crypto library (partial implementation)",
+    "eigene/statische Krypto-Implementierung (Kandidat)": "own/static crypto implementation (candidate)",
+    "statisch eingebettete Krypto-Bibliothek": "statically embedded crypto library",
+    "Passwort-Zuweisung": "password assignment",
+    "Zugangsdaten in URL": "credentials in URL",
+    "eingebaute Regeln": "built-in rules",
+    "gitleaks + eingebaute Regeln": "gitleaks + built-in rules",
+    "keine": "none",
+    "%s...(%d Zeichen)": "%s...(%d characters)",
+    "libxcrypt (Passwort-Hashing)": "libxcrypt (password hashing)",
+    "installiert": "installed",
+
+    # ------------------------------------------------------------------ report.md (output.build_report)
+    "# Krypto-Inventar (CBOM) – %s\n": "# Crypto inventory (CBOM) – %s\n",
+    "Eigenschaft": "Property",
+    "Wert": "Value",
+    "Betriebssystem": "Operating system",
+    "Kernel / Architektur": "Kernel / architecture",
+    "Scan-Zeitpunkt (UTC)": "Scan time (UTC)",
+    "Dauer": "Duration",
+    "Ausgefuehrt als": "Run as",
+    "Benutzer (eingeschraenkt)": "user (restricted)",
+    "Werkzeug": "Tool",
+    "Secret-Scanner": "Secret scanner",
+    "\n## 1. Zusammenfassung\n": "\n## 1. Summary\n",
+    "Es wurden **%d Fundstellen**, **%d unterschiedliche Verfahren** und **%d Krypto-Bibliotheken** erfasst. "
+    "**%d Fundstellen** verwenden quantum-unsichere oder bereits klassisch gebrochene Verfahren.\n":
+        "Recorded **%d findings**, **%d distinct algorithms** and **%d crypto libraries**. "
+        "**%d findings** use quantum-vulnerable or already classically broken algorithms.\n",
+    "Fundstellen": "Findings",
+    "Prioritaet": "Priority",
+    "\n**PQC-Bereitschaft der Plattform**\n": "\n**PQC readiness of the platform**\n",
+    "unterstuetzt ML-KEM/ML-DSA (PQC vorhanden)": "supports ML-KEM/ML-DSA (PQC available)",
+    "**keine PQC-Verfahren** verfuegbar - OpenSSL >= 3.5 oder oqs-provider noetig":
+        "**no PQC algorithms** available - OpenSSL >= 3.5 or oqs-provider needed",
+    "PQ-Hybrid-Schluesselaustausch verfuegbar (%s)": "PQ hybrid key exchange available (%s)",
+    "kein PQ-Hybrid-Schluesselaustausch (OpenSSH >= 9.0 fuer sntrup761, >= 9.9 fuer ML-KEM)":
+        "no PQ hybrid key exchange (OpenSSH >= 9.0 for sntrup761, >= 9.9 for ML-KEM)",
+    "- Bibliotheken mit PQC-Verfahren: %s": "- Libraries with PQC algorithms: %s",
+    "**keine**": "**none**",
+    "- System-Crypto-Policy: %s": "- System crypto policy: %s",
+    "\n**PQC-Vertrauenslage (Stand 2026-12)**\n": "\n**PQC confidence (as of 2026-12)**\n",
+    "Keine PQC-Verfahren gefunden. Die Gitter-Ergebnisse vom 2026-11 aendern daran nichts: RSA/ECC bleiben durch "
+    "Shor gebrochen, die Migration hat Vorrang.":
+        "No PQC algorithms found. The 2026-11 lattice results do not change this: RSA/ECC remain broken by Shor, "
+        "migration has priority.",
+    "\n🔶 Strukturierte Gitterverfahren (%s) bleiben empfohlen und quantum-resistent eingestuft. Seit 2026-11-30 gibt "
+    "es aber einen theoretischen Quantenangriff mit quasi-polynomieller Laufzeit auf Modul-Gitter; fuer die genormten "
+    "Parameter ist er laut CIRG weit von praktisch. Empfehlung: hoechste Stufe (ML-KEM-1024/ML-DSA-87), Hybride mit "
+    "anderer mathematischer Basis, Krypto-Agilitaet; fuer langlebige Signaturen hashbasierte Verfahren (SLH-DSA, "
+    "LMS/XMSS). Details: `docs/pqc-vertrauenslage.md`.":
+        "\n🔶 Structured lattice schemes (%s) remain recommended and classified as quantum-resistant. Since "
+        "2026-11-30, however, there is a theoretical quantum attack with quasi-polynomial running time on module "
+        "lattices; according to CIRG it is far from practical for the standardised parameters. Recommendation: "
+        "highest level (ML-KEM-1024/ML-DSA-87), hybrids with a different mathematical basis, crypto-agility; "
+        "hash-based schemes (SLH-DSA, LMS/XMSS) for long-lived signatures. Details (German): "
+        "`docs/pqc-vertrauenslage.md`.",
+    "\n## 2. Migrationsprioritaeten\n": "\n## 2. Migration priorities\n",
+    "Bewertung nach Bedrohung (Shor > Grover), Harvest-now-decrypt-later-Risiko (Schluesselaustausch an erreichbaren "
+    "Diensten zuerst), Lebensdauer (Gueltigkeit ueber 2030) und Migrierbarkeit. Zeitrahmen orientieren sich an NSA "
+    "CNSA 2.0 (Netzwerkgeraete/Web/Cloud: PQC bevorzugt ab 2025, ausschliesslich bis 2033) und dem EU-PQC-Fahrplan "
+    "(Hochrisiko-Systeme bis 2030). Die NSA hat am 2026-12-02 die beschleunigte Umstellung empfohlen; erster Schritt "
+    "ist genau dieses Inventar.\n":
+        "Rated by threat (Shor > Grover), harvest-now-decrypt-later risk (key exchange on reachable services first), "
+        "lifetime (validity beyond 2030) and migratability. Time frames follow NSA CNSA 2.0 (network equipment/web/"
+        "cloud: PQC preferred from 2025, exclusive by 2033) and the EU PQC roadmap (high-risk systems by 2030). On "
+        "2026-12-02 the NSA advised an accelerated transition; its first step is exactly this inventory.\n",
+    "Befund": "Finding",
+    "Art": "Kind",
+    "Anzahl": "Count",
+    "Beispiele": "Examples",
+    "Empfehlung": "Recommendation",
+    "sofort ersetzen, dann %s": "replace immediately, then %s",
+    "\n## 3. Verfahren\n": "\n## 3. Algorithms\n",
+    "### 3.1 In Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)\n":
+        "### 3.1 In use (keys, certificates, protocols, binaries, configurations)\n",
+    "Verfahren": "Algorithm",
+    "Primitive": "Primitive",
+    "Basis": "Basis",
+    "NIST-Level": "NIST level",
+    "Fundorte": "Locations",
+    "gefunden in": "found in",
+    "ja": "yes",
+    "nein": "no",
+    "\n### 3.2 Von Bibliotheken unterstuetzt (nicht zwingend genutzt)\n":
+        "\n### 3.2 Supported by libraries (not necessarily used)\n",
+    "\n## 4. Kryptographische Bibliotheken\n": "\n## 4. Cryptographic libraries\n",
+    "Bibliothek": "Library",
+    "Paket/Version": "Package/version",
+    "Pfad(e)": "Path(s)",
+    "linkende Binaries": "linking binaries",
+    "laufende Prozesse": "running processes",
+    "#Verfahren": "#algorithms",
+    "davon quantum-unsicher/gebrochen": "of which quantum-vulnerable/broken",
+    "\nVollstaendige Listen: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, `raw/runtime/processes-crypto-libs.txt`.":
+        "\nFull lists: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, `raw/runtime/processes-crypto-libs.txt`.",
+    "\n## 5. Binaries mit eigener oder eingebetteter Kryptographie\n":
+        "\n## 5. Binaries with own or embedded cryptography\n",
+    "Erkennung ueber Byte-Signaturen bekannter Konstanten (AES-S-Box, SHA-2-Rundenkonstanten, Ed25519/P-256-Parameter, "
+    "ML-KEM/ML-DSA-zetas ...), eingebettete Versionsstrings (OpenSSL, BoringSSL, mbed TLS ...) und Go-Build-Info. "
+    "%d ELF-Dateien geprueft. Konstanten sind Indizien, keine Beweise.\n":
+        "Detected via byte signatures of known constants (AES S-box, SHA-2 round constants, Ed25519/P-256 parameters, "
+        "ML-KEM/ML-DSA zetas ...), embedded version strings (OpenSSL, BoringSSL, mbed TLS ...) and Go build info. "
+        "%d ELF files checked. Constants are indications, not proof.\n",
+    "Binary": "Binary",
+    "Pfad": "Path",
+    "Paket": "Package",
+    "Einordnung": "Classification",
+    "Konstanten": "Constants",
+    "eingebettet": "embedded",
+    "linkt": "links",
+    "\n... %d weitere in der CBOM.": "\n... %d more in the CBOM.",
+    "\n## 6. Protokolle und Konfigurationen\n": "\n## 6. Protocols and configurations\n",
+    "Dienst/Konfiguration": "Service/configuration",
+    "Programm": "Program",
+    "erreichbar": "reachable",
+    "Schluesselaustausch (Praeferenz)": "Key exchange (preference)",
+    "Status KEX": "KEX status",
+    "Authentisierung": "Authentication",
+    "Gesamt": "Overall",
+    "Hinweise": "Notes",
+    "Objekt": "Object",
+    "Typ": "Type",
+    "Details": "Details",
+    "\n## 7. Zertifikate\n": "\n## 7. Certificates\n",
+    "%d Zertifikate gesamt, davon %d in CA-Stores (Vertrauensanker) und %d sonstige.\n":
+        "%d certificates in total, %d of them in CA stores (trust anchors) and %d others.\n",
+    "Subject (CN)": "Subject (CN)",
+    "Schluessel": "Key",
+    "Signatur": "Signature",
+    "gueltig bis": "valid until",
+    "selbstsigniert": "self-signed",
+    "genutzt von": "used by",
+    "\n**CA-Stores** (`%s`): Verteilung nach Schluessel/Signatur\n":
+        "\n**CA stores** (`%s`): distribution by key/signature\n",
+    "\n## 8. Schluessel\n": "\n## 8. Keys\n",
+    "Algorithmus": "Algorithm",
+    "Bit": "Bits",
+    "Format": "Format",
+    "Eigentuemer/Rechte": "Owner/mode",
+    "Fingerprint": "Fingerprint",
+    "\n... %d weitere in der CBOM / findings.csv.": "\n... %d more in the CBOM / findings.csv.",
+    "\nPrivate Schluessel werden nie ausgelesen oder ausgegeben; erfasst sind nur Metadaten und der Fingerprint des "
+    "oeffentlichen Teils (SPKI-SHA256 bzw. OpenSSH-Fingerprint).":
+        "\nPrivate keys are never read out or written; only metadata and the fingerprint of the public part "
+        "(SPKI SHA-256 or OpenSSH fingerprint) are recorded.",
+    "\n## 9. Secrets (redigiert)\n": "\n## 9. Secrets (redacted)\n",
+    "Regel": "Rule",
+    "Datei": "File",
+    "Zeile": "Line",
+    "Hinweis (gekuerzt)": "Hint (truncated)",
+    "Keine Secrets gefunden.": "No secrets found.",
+    "\n## 10. Methodik, Werkzeuge, Einschraenkungen\n": "\n## 10. Methodology, tools, limitations\n",
+    "- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste auf diesem Host "
+    "(`--no-probe` schaltet ab).":
+        "- The scan is **read-only**; the only network access is optional handshakes against services listening on "
+        "this host (`--no-probe` turns them off).",
+    "- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`.":
+        "- Every executed command is in `commands.log`, raw outputs under `raw/`.",
+    "- Eingesetzte Werkzeuge: %s": "- Tools used: %s",
+    "\n### Einstufung\n": "\n### Classification\n",
+    "Bedeutung": "Meaning",
+    "Bereits klassisch unsicher/abgekuendigt (MD5, SHA-1-Signaturen, RC4, DES/3DES, DSA, RSA < 2048, DH < 2048).":
+        "Already classically insecure/deprecated (MD5, SHA-1 signatures, RC4, DES/3DES, DSA, RSA < 2048, DH < 2048).",
+    "Durch Shor-Algorithmus gebrochen: RSA, DH, ECDH/X25519, ECDSA, EdDSA.":
+        "Broken by Shor's algorithm: RSA, DH, ECDH/X25519, ECDSA, EdDSA.",
+    "Veraltet, nicht akut gebrochen (HMAC-SHA1, Blowfish, CAST5, ECB-Modus).":
+        "Outdated, not acutely broken (HMAC-SHA1, Blowfish, CAST5, ECB mode).",
+    "Klassisch + PQC kombiniert (z. B. X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519).":
+        "Classical + PQC combined (e.g. X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519).",
+    "Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte CNSA 2.0 zeigt, ob "
+    "zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS erfuellt ist.":
+        "Quantum-resistant: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Column CNSA 2.0 shows whether "
+        "AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS is met as well.",
+    "\n### Mathematische Basis (Spalte Basis)\n": "\n### Mathematical basis (column Basis)\n",
+    "Einordnung (Stand 2026-12)": "Assessment (as of 2026-12)",
+    "ML-KEM, ML-DSA (und Hybride damit). Theoretischer quasi-polynomieller Quantenangriff (Anthropic, 2026-11-30); "
+    "fuer genormte Parameter laut CIRG derzeit weit von praktisch, kein klassischer Fortschritt. Weiter einsetzen, aber "
+    "hoechste Stufe, Hybride mit anderer Basis und Krypto-Agilitaet.":
+        "ML-KEM, ML-DSA (and hybrids with them). Theoretical quasi-polynomial quantum attack (Anthropic, 2026-11-30); "
+        "according to CIRG currently far from practical for the standardised parameters, no classical progress. Keep "
+        "using, but at the highest level, with hybrids of a different basis and crypto-agility.",
+    "FN-DSA (Falcon), sNTRUP761. Strukturiertes Gitter; Uebertragbarkeit der Ergebnisse ungeklaert.":
+        "FN-DSA (Falcon), sNTRUP761. Structured lattice; whether the results carry over is unclear.",
+    "FrodoKEM. Laut CIRG/Peikert keine Fortschritte gegen unstrukturierte Gitter.":
+        "FrodoKEM. According to CIRG/Peikert no progress against unstructured lattices.",
+    "SLH-DSA, LMS, XMSS. Nur von der Hashfunktion abhaengig, von den Gitter-Ergebnissen nicht betroffen; erste Wahl "
+    "fuer langlebige Signaturen, Firmware und Vertrauensanker (LMS/XMSS: CNSA 2.0).":
+        "SLH-DSA, LMS, XMSS. Depend only on the hash function, not affected by the lattice results; first choice for "
+        "long-lived signatures, firmware and trust anchors (LMS/XMSS: CNSA 2.0).",
+    "HQC, Classic McEliece, BIKE. Andere mathematische Basis, nicht betroffen; HQC ist NISTs zweiter KEM "
+    "(Norm in Arbeit).":
+        "HQC, Classic McEliece, BIKE. Different mathematical basis, not affected; HQC is NIST's second KEM "
+        "(standard in progress).",
+
+    # ------------------------------------------------------------------ cli.py (console, --help)
+    "\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken":
+        "\nDone in %d s: %d findings, %d algorithms, %d libraries",
+    "  Prioritaeten: %s": "  Priorities: %s",
+    "Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und stuft jede Fundstelle "
+    "hinsichtlich Quantensicherheit ein. Read-only.":
+        "Creates a crypto inventory (CycloneDX 1.6 CBOM + Markdown report) of a Linux host and classifies every "
+        "finding for quantum safety. Read-only.",
+    "Ausgabeverzeichnis (Standard: ./pqc-inventory-<host>-<datum>)":
+        "output directory (default: ./pqc-inventory-<host>-<date>)",
+    "Kommagetrennt: %s (Standard: alle)": "comma-separated: %s (default: all)",
+    "Module auslassen, z. B. --skip secrets,binaries": "modules to skip, e.g. --skip secrets,binaries",
+    "Verzeichnisse fuer Schluessel/Zertifikate (kommagetrennt)": "directories for keys/certificates (comma-separated)",
+    "Verzeichnisse fuer den Binary-Scan (kommagetrennt)": "directories for the binary scan (comma-separated)",
+    "Verzeichnisse fuer den Secret-Scan (kommagetrennt)": "directories for the secret scan (comma-separated)",
+    "Schluessel/Secrets im gesamten Dateisystem (/) suchen": "search keys/secrets in the whole file system (/)",
+    "Binary-Scan nur Linkage, ohne Konstanten-Suche": "binary scan: linkage only, no constant search",
+    "keine TLS/SSH-Handshakes gegen lokale Dienste": "no TLS/SSH handshakes against local services",
+    "max. Dateigroesse fuer Schluessel/Secret-Suche (MB)": "max. file size for the key/secret search (MB)",
+    "Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json sind sprachneutral":
+        "language of report.md, CSV values and console (default: de); CBOM and summary.json are language-neutral",
+}
+
+
+def _template_rx(msgid):
+    parts = re.split(r"(%s|%d)", msgid)
+    rx = "".join("(.+?)" if p == "%s" else r"(\d+)" if p == "%d" else re.escape(p) for p in parts)
+    return re.compile(r"\A" + rx + r"\Z", re.S)
+
+
+class Translator:
+    """Translate German message ids into ``lang``. ``de`` is the identity (source language)."""
+
+    _cache = {}
+
+    def __init__(self, lang=DEFAULT_LANG):
+        if lang not in LANGS:
+            raise ValueError("unsupported language: %r (supported: %s)" % (lang, ", ".join(LANGS)))
+        self.lang = lang
+        self.catalog = EN if lang == "en" else {}
+        self.missing = set()        # message ids without translation (own texts, pieces of compound texts)
+        if lang not in Translator._cache:
+            tpl = [(k, _template_rx(k)) for k in self.catalog if "%s" in k or "%d" in k]
+            Translator._cache[lang] = sorted(tpl, key=lambda kv: -len(re.sub(r"%[sd]", "", kv[0])))
+        self.templates = Translator._cache[lang]
+
+    @property
+    def identity(self):
+        return self.lang == "de"
+
+    def __call__(self, msgid, *args):
+        """Translate a fixed text owned by the caller; ``args`` fill its %s/%d placeholders."""
+        s = msgid
+        if not self.identity:
+            if msgid in self.catalog:
+                s = self.catalog[msgid]
+            elif msgid not in NEUTRAL:
+                self.missing.add(msgid)
+        return s % args if args else s
+
+    def text(self, s):
+        """Translate text produced elsewhere (scanner, classifier); unknown text is returned unchanged."""
+        if self.identity or not isinstance(s, str) or not s:
+            return s
+        out = self._lookup(s, 0, record=True)
+        return s if out is None else out
+
+    def _lookup(self, s, depth, record=False):
+        if s in self.catalog:
+            return self.catalog[s]
+        if s in NEUTRAL:
+            return s
+        if depth > 4:
+            return None
+        for msgid, rx in self.templates:
+            m = rx.match(s)
+            if m:
+                args = []
+                for g in m.groups():
+                    t = self._lookup(g, depth + 1)     # captured values: translate if known, never record
+                    args.append(t if t is not None else g)
+                return self._fill(self.catalog[msgid], args)
+        for sep in SEPARATORS:
+            if sep in s:
+                pieces = s.split(sep)
+                done = [self._lookup(p, depth + 1, record) for p in pieces]
+                if any(d is not None for d in done):
+                    if record:
+                        self.missing.update(p for d, p in zip(done, pieces) if d is None)
+                    return sep.join(d if d is not None else p for d, p in zip(done, pieces))
+        return None
+
+    @staticmethod
+    def _fill(template, args):
+        it = iter(args)
+        return re.sub(r"%[sd]", lambda m: str(next(it)), template)
+
+    def join(self, items, sep="; "):
+        return sep.join(self.text(x) for x in items or [])

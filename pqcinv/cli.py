@@ -10,6 +10,7 @@ import time
 
 from . import __version__
 from .core import Context
+from .i18n import DEFAULT_LANG, LANGS, Translator
 from .output import build_cbom, build_report, prioritize, summary, write_csv
 from .scanners import configs, keys, runtime, secrets, software
 
@@ -47,32 +48,54 @@ def system_info(ctx):
     s["tools"] = tools
 
 
-def main(argv=None):
+def _requested_lang(argv):
+    """--lang aus argv lesen, bevor der Parser gebaut wird, damit --help schon in dieser Sprache erscheint."""
+    for i, a in enumerate(argv):
+        if a == "--lang" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--lang="):
+            return a.split("=", 1)[1]
+    return DEFAULT_LANG
+
+
+def build_parser(t):
     ap = argparse.ArgumentParser(
         prog="pqc-inventory",
-        description="Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und "
-                    "stuft jede Fundstelle hinsichtlich Quantensicherheit ein. Read-only.")
-    ap.add_argument("-o", "--out", default=None, help="Ausgabeverzeichnis (Standard: ./pqc-inventory-<host>-<datum>)")
+        description=t("Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und "
+                      "stuft jede Fundstelle hinsichtlich Quantensicherheit ein. Read-only."))
+    ap.add_argument("-o", "--out", default=None, help=t("Ausgabeverzeichnis (Standard: ./pqc-inventory-<host>-<datum>)"))
     ap.add_argument("-m", "--modules", default=",".join(MODULES),
-                    help="Kommagetrennt: %s (Standard: alle)" % ",".join(MODULES))
-    ap.add_argument("--skip", default="", help="Module auslassen, z. B. --skip secrets,binaries")
-    ap.add_argument("--key-paths", default=None, help="Verzeichnisse fuer Schluessel/Zertifikate (kommagetrennt)")
-    ap.add_argument("--bin-paths", default=None, help="Verzeichnisse fuer den Binary-Scan (kommagetrennt)")
-    ap.add_argument("--secret-paths", default=None, help="Verzeichnisse fuer den Secret-Scan (kommagetrennt)")
-    ap.add_argument("--full", action="store_true", help="Schluessel/Secrets im gesamten Dateisystem (/) suchen")
-    ap.add_argument("--fast", action="store_true", help="Binary-Scan nur Linkage, ohne Konstanten-Suche")
-    ap.add_argument("--no-probe", action="store_true", help="keine TLS/SSH-Handshakes gegen lokale Dienste")
-    ap.add_argument("--max-file-mb", type=int, default=2, help="max. Dateigroesse fuer Schluessel/Secret-Suche (MB)")
+                    help=t("Kommagetrennt: %s (Standard: alle)", ",".join(MODULES)))
+    ap.add_argument("--skip", default="", help=t("Module auslassen, z. B. --skip secrets,binaries"))
+    ap.add_argument("--key-paths", default=None, help=t("Verzeichnisse fuer Schluessel/Zertifikate (kommagetrennt)"))
+    ap.add_argument("--bin-paths", default=None, help=t("Verzeichnisse fuer den Binary-Scan (kommagetrennt)"))
+    ap.add_argument("--secret-paths", default=None, help=t("Verzeichnisse fuer den Secret-Scan (kommagetrennt)"))
+    ap.add_argument("--full", action="store_true", help=t("Schluessel/Secrets im gesamten Dateisystem (/) suchen"))
+    ap.add_argument("--fast", action="store_true", help=t("Binary-Scan nur Linkage, ohne Konstanten-Suche"))
+    ap.add_argument("--no-probe", action="store_true", help=t("keine TLS/SSH-Handshakes gegen lokale Dienste"))
+    ap.add_argument("--max-file-mb", type=int, default=2,
+                    help=t("max. Dateigroesse fuer Schluessel/Secret-Suche (MB)"))
     ap.add_argument("--secrets-tool", choices=["auto", "gitleaks", "builtin"], default="auto")
+    ap.add_argument("--lang", choices=list(LANGS), default=DEFAULT_LANG,
+                    help=t("Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json "
+                           "sind sprachneutral"))
     ap.add_argument("--version", action="version", version="pqc-inventory " + __version__)
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    lang = _requested_lang(argv)
+    args = build_parser(Translator(lang if lang in LANGS else DEFAULT_LANG)).parse_args(argv)
+    t = Translator(args.lang)
 
     mods = [m.strip() for m in args.modules.split(",") if m.strip()]
     mods = [m for m in mods if m not in args.skip.split(",")]
     host = socket.gethostname()
     out = args.out or "pqc-inventory-%s-%s" % (host, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     split = lambda s: [p for p in s.split(",") if p] if s else None
-    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not args.no_probe)
+    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not args.no_probe, lang=args.lang)
     if not ctx.is_root:
         ctx.note("Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer "
                  "Benutzer und 'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory")
@@ -113,9 +136,9 @@ def main(argv=None):
     with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(dict(s, host=host, seconds=round(time.time() - t0)), f, indent=2, ensure_ascii=False)
     ctx.cleanup()
-    print("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken" % (time.time() - t0, s["assets"],
-                                                                              s["algorithms"], s["libraries"]))
-    print("  Prioritaeten: " + ", ".join("%s=%d" % kv for kv in s["by_priority"].items()))
+    print(t("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken", time.time() - t0, s["assets"],
+            s["algorithms"], s["libraries"]))
+    print(t("  Prioritaeten: %s", ", ".join("%s=%d" % (t.text(k), v) for k, v in s["by_priority"].items())))
     print("  CBOM:   %s\n  Report: %s\n  CSV:    %s" % (os.path.join(ctx.out, cbom_name),
                                                        os.path.join(ctx.out, "report.md"),
                                                        os.path.join(ctx.out, "findings.csv")))

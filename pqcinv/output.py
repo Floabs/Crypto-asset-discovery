@@ -8,6 +8,7 @@ import uuid
 
 from . import __version__
 from .classify import BASIS_DE, LATTICE_STRUCTURED, PQ_BASES, STATUS_DE, classify, worst
+from .i18n import Translator
 from .scanners.keys import is_repo_keyring
 
 PRIO_DE = {1: "P1 kritisch", 2: "P2 hoch", 3: "P3 mittel", 4: "P4 niedrig", 0: "OK"}
@@ -353,63 +354,80 @@ def _short(p, n=70):
     return p if len(p) <= n else p[:25] + "..." + p[-(n - 28):]
 
 
-def _st(s):
+def translator(ctx):
+    """The context's Translator; German when the caller (tests, library use) did not choose a language."""
+    tr = getattr(ctx, "tr", None)
+    return tr if isinstance(tr, Translator) else Translator()
+
+
+def _st(s, t=None):
+    t = t or Translator()
     icon = {"broken": "⛔", "vulnerable": "🔴", "legacy": "🟠", "hybrid": "🟢", "safe": "🟢", "unknown": "⚪"}.get(s, "⚪")
-    return "%s %s" % (icon, STATUS_DE.get(s, s))
+    return "%s %s" % (icon, t.text(STATUS_DE.get(s, s)))
+
+
+def prio_label(p, t=None):
+    return (t or Translator()).text(PRIO_DE.get(p, PRIO_DE[0]))
 
 
 def build_report(ctx, cbom_name):
     inv, sysi = ctx.inv, ctx.inv.system
+    t = translator(ctx)
+    tx = t.text
+    yes_no = lambda b: t("ja") if b else t("nein")
+    flags = lambda a: t.join(a.get("flags", []))
+    st = lambda s: _st(s, t)
     s = summary(ctx)
     A = lambda kind: [a for a in inv.assets if a["kind"] == kind]
     dur = (datetime.datetime.now(datetime.timezone.utc) - ctx.started).total_seconds()
     L = []
-    L.append("# Krypto-Inventar (CBOM) – %s\n" % sysi.get("hostname", ""))
-    L.append(_t([("Host", sysi.get("hostname")), ("Betriebssystem", sysi.get("os_pretty")),
-                 ("Kernel / Architektur", "%s / %s" % (sysi.get("kernel"), sysi.get("machine"))),
-                 ("Scan-Zeitpunkt (UTC)", ctx.started.strftime("%Y-%m-%d %H:%M:%S")),
-                 ("Dauer", "%d s" % dur), ("Ausgefuehrt als", "root" if ctx.is_root else "Benutzer (eingeschraenkt)"),
-                 ("Werkzeug", "pqc-inventory %s" % __version__), ("CBOM", "`%s` (CycloneDX 1.6)" % cbom_name),
+    L.append(t("# Krypto-Inventar (CBOM) – %s\n", sysi.get("hostname", "")))
+    L.append(_t([("Host", sysi.get("hostname")), (t("Betriebssystem"), sysi.get("os_pretty")),
+                 (t("Kernel / Architektur"), "%s / %s" % (sysi.get("kernel"), sysi.get("machine"))),
+                 (t("Scan-Zeitpunkt (UTC)"), ctx.started.strftime("%Y-%m-%d %H:%M:%S")),
+                 (t("Dauer"), "%d s" % dur),
+                 (t("Ausgefuehrt als"), "root" if ctx.is_root else t("Benutzer (eingeschraenkt)")),
+                 (t("Werkzeug"), "pqc-inventory %s" % __version__), ("CBOM", "`%s` (CycloneDX 1.6)" % cbom_name),
                  ("OpenSSL", sysi.get("openssl_version", "-")), ("OpenSSH", sysi.get("openssh_version", "-")),
-                 ("Secret-Scanner", sysi.get("secret_tool", "-"))], ["Eigenschaft", "Wert"]))
+                 (t("Secret-Scanner"), tx(sysi.get("secret_tool", "-")))], [t("Eigenschaft"), t("Wert")]))
 
     # 1 Zusammenfassung
-    L.append("\n## 1. Zusammenfassung\n")
+    L.append(t("\n## 1. Zusammenfassung\n"))
     nv = sum(v for k, v in s["by_status"].items() if k in ("vulnerable", "broken"))
-    L.append("Es wurden **%d Fundstellen**, **%d unterschiedliche Verfahren** und **%d Krypto-Bibliotheken** erfasst. "
-             "**%d Fundstellen** verwenden quantum-unsichere oder bereits klassisch gebrochene Verfahren.\n"
-             % (s["assets"], s["algorithms"], s["libraries"], nv))
-    L.append(_t([(_st(k), v) for k, v in sorted(s["by_status"].items(), key=lambda kv: ["broken", "vulnerable", "legacy",
-                                                                                           "unknown", "hybrid", "safe"].index(kv[0]))],
-                ["Status", "Fundstellen"]))
+    L.append(t("Es wurden **%d Fundstellen**, **%d unterschiedliche Verfahren** und **%d Krypto-Bibliotheken** erfasst. "
+               "**%d Fundstellen** verwenden quantum-unsichere oder bereits klassisch gebrochene Verfahren.\n",
+               s["assets"], s["algorithms"], s["libraries"], nv))
+    L.append(_t([(st(k), v) for k, v in sorted(s["by_status"].items(), key=lambda kv: ["broken", "vulnerable", "legacy",
+                                                                                          "unknown", "hybrid", "safe"].index(kv[0]))],
+                ["Status", t("Fundstellen")]))
     L.append("")
-    L.append(_t([(k, v) for k, v in s["by_priority"].items()], ["Prioritaet", "Fundstellen"]))
-    L.append("\n**PQC-Bereitschaft der Plattform**\n")
+    L.append(_t([(tx(k), v) for k, v in s["by_priority"].items()], [t("Prioritaet"), t("Fundstellen")]))
+    L.append(t("\n**PQC-Bereitschaft der Plattform**\n"))
     ossl_pq = sysi.get("openssl_pqc")
     ssh_sup = sysi.get("openssh_supported", [])
     ssh_pq = [x for x in ssh_sup if status_of_alg(x) == "hybrid"]
-    L.append("- OpenSSL: %s" % ("unterstuetzt ML-KEM/ML-DSA (PQC vorhanden)" if ossl_pq else
-                                 "**keine PQC-Verfahren** verfuegbar - OpenSSL >= 3.5 oder oqs-provider noetig"))
-    L.append("- OpenSSH: %s" % ("PQ-Hybrid-Schluesselaustausch verfuegbar (%s)" % ", ".join(ssh_pq) if ssh_pq else
-                                 "kein PQ-Hybrid-Schluesselaustausch (OpenSSH >= 9.0 fuer sntrup761, >= 9.9 fuer ML-KEM)"))
+    L.append("- OpenSSL: %s" % (t("unterstuetzt ML-KEM/ML-DSA (PQC vorhanden)") if ossl_pq else
+                                 t("**keine PQC-Verfahren** verfuegbar - OpenSSL >= 3.5 oder oqs-provider noetig")))
+    L.append("- OpenSSH: %s" % (t("PQ-Hybrid-Schluesselaustausch verfuegbar (%s)", ", ".join(ssh_pq)) if ssh_pq else
+                                 t("kein PQ-Hybrid-Schluesselaustausch (OpenSSH >= 9.0 fuer sntrup761, >= 9.9 fuer ML-KEM)")))
     pqlibs = [n for n, d in inv.libraries.items() if d.get("pqc_capable")]
-    L.append("- Bibliotheken mit PQC-Verfahren: %s" % (", ".join(sorted(pqlibs)) or "**keine**"))
+    L.append(t("- Bibliotheken mit PQC-Verfahren: %s", ", ".join(tx(n) for n in sorted(pqlibs)) or t("**keine**")))
     if sysi.get("crypto_policy"):
-        L.append("- System-Crypto-Policy: %s" % sysi["crypto_policy"])
-    L.extend(pqc_trust_section(inv, s))
+        L.append(t("- System-Crypto-Policy: %s", sysi["crypto_policy"]))
+    L.extend(pqc_trust_section(inv, s, t))
 
     # 2 Prioritaeten
-    L.append("\n## 2. Migrationsprioritaeten\n")
-    L.append("Bewertung nach Bedrohung (Shor > Grover), Harvest-now-decrypt-later-Risiko (Schluesselaustausch an "
-             "erreichbaren Diensten zuerst), Lebensdauer (Gueltigkeit ueber 2030) und Migrierbarkeit. "
-             "Zeitrahmen orientieren sich an NSA CNSA 2.0 (Netzwerkgeraete/Web/Cloud: PQC bevorzugt ab 2025, "
-             "ausschliesslich bis 2033) und dem EU-PQC-Fahrplan (Hochrisiko-Systeme bis 2030). Die NSA hat am "
-             "2026-12-02 die beschleunigte Umstellung empfohlen; erster Schritt ist genau dieses Inventar.\n")
+    L.append(t("\n## 2. Migrationsprioritaeten\n"))
+    L.append(t("Bewertung nach Bedrohung (Shor > Grover), Harvest-now-decrypt-later-Risiko (Schluesselaustausch an "
+               "erreichbaren Diensten zuerst), Lebensdauer (Gueltigkeit ueber 2030) und Migrierbarkeit. "
+               "Zeitrahmen orientieren sich an NSA CNSA 2.0 (Netzwerkgeraete/Web/Cloud: PQC bevorzugt ab 2025, "
+               "ausschliesslich bis 2033) und dem EU-PQC-Fahrplan (Hochrisiko-Systeme bis 2030). Die NSA hat am "
+               "2026-12-02 die beschleunigte Umstellung empfohlen; erster Schritt ist genau dieses Inventar.\n"))
     for p in (1, 2, 3, 4):
         items = [a for a in inv.assets if a.get("priority") == p]
         if not items:
             continue
-        L.append("### %s (%d)\n" % (PRIO_DE[p], len(items)))
+        L.append("### %s (%d)\n" % (prio_label(p, t), len(items)))
         groups = {}
         for a in items:
             groups.setdefault((a["priority_reason"], a["kind"]), []).append(a)
@@ -421,143 +439,157 @@ def build_report(ctx, cbom_name):
             rec = []
             for c in sorted(cand, key=lambda c: (sev.get(c["status"], 3), c["primitive"] != "key-agree")):
                 parts = c["recommendation"].split("; ")
-                r = "%s: %s" % (c["family"], ("sofort ersetzen, dann " + parts[1]) if parts[0].startswith("Sofort")
-                                and len(parts) > 1 else parts[0])
+                r = "%s: %s" % (c["family"], t("sofort ersetzen, dann %s", tx(parts[1]))
+                                if parts[0].startswith("Sofort") and len(parts) > 1 else tx(parts[0]))
                 if r not in rec:
                     rec.append(r)
-            sample = ", ".join("`%s`" % _short(a.get("path") or a["name"]) for a in lst[:3]) + \
+            sample = ", ".join("`%s`" % _short(a.get("path") or tx(a["name"])) for a in lst[:3]) + \
                 (" ... (+%d)" % (len(lst) - 3) if len(lst) > 3 else "")
-            rows.append((why, kind, len(lst), sample, " / ".join(rec[:2])))
-        L.append(_t(rows, ["Befund", "Art", "Anzahl", "Beispiele", "Empfehlung"]))
+            rows.append((tx(why), kind, len(lst), sample, " / ".join(rec[:2])))
+        L.append(_t(rows, [t("Befund"), t("Art"), t("Anzahl"), t("Beispiele"), t("Empfehlung")]))
         L.append("")
 
     # 3 Verfahren
-    L.append("\n## 3. Verfahren\n")
+    L.append(t("\n## 3. Verfahren\n"))
     order = ["broken", "vulnerable", "legacy", "unknown", "hybrid", "safe"]
     used = {n: a for n, a in inv.algorithms.items() if a["sources"] - {"library"}}
-    L.append("### 3.1 In Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)\n")
+    L.append(t("### 3.1 In Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)\n"))
     rows = []
     for n, a in sorted(used.items(), key=lambda kv: (order.index(kv[1]["status"]), kv[0])):
-        rows.append((n, a["primitive"], _st(a["status"]), _basis(a.get("basis")), a["nist_level"],
-                     "ja" if a["cnsa2"] else "nein", len(a["occurrences"]), ", ".join(sorted(a["sources"])),
-                     a["recommendation"]))
-    L.append(_t(rows, ["Verfahren", "Primitive", "Status", "Basis", "NIST-Level", "CNSA 2.0", "Fundorte", "gefunden in",
-                       "Empfehlung"]))
-    L.append("\n### 3.2 Von Bibliotheken unterstuetzt (nicht zwingend genutzt)\n")
+        rows.append((n, a["primitive"], st(a["status"]), _basis(a.get("basis"), t), a["nist_level"],
+                     yes_no(a["cnsa2"]), len(a["occurrences"]), ", ".join(sorted(a["sources"])),
+                     tx(a["recommendation"])))
+    L.append(_t(rows, [t("Verfahren"), t("Primitive"), "Status", t("Basis"), t("NIST-Level"), "CNSA 2.0",
+                       t("Fundorte"), t("gefunden in"), t("Empfehlung")]))
+    L.append(t("\n### 3.2 Von Bibliotheken unterstuetzt (nicht zwingend genutzt)\n"))
     sup = {}
     for n, a in inv.algorithms.items():
         if n not in used:
             sup.setdefault(a["status"], []).append(n)
-    L.append(_t([(_st(s), len(sup[s]), ", ".join(sorted(sup[s]))) for s in order if s in sup],
-                ["Status", "Anzahl", "Verfahren"]))
+    L.append(_t([(st(x), len(sup[x]), ", ".join(sorted(sup[x]))) for x in order if x in sup],
+                ["Status", t("Anzahl"), t("Verfahren")]))
 
     # 4 Bibliotheken
-    L.append("\n## 4. Kryptographische Bibliotheken\n")
+    L.append(t("\n## 4. Kryptographische Bibliotheken\n"))
     rows = []
     for n, d in sorted(inv.libraries.items()):
         algs = sorted({classify(x)["name"] for x in set(d.get("algorithms", ())) | set(d.get("symbol_algorithms", ()))
                        if classify(x)})
         vul = [x for x in algs if status_of_alg(x) in ("vulnerable", "broken")]
-        rows.append((n, ", ".join("%s %s" % kv for kv in sorted((d.get("versions") or {}).items())) or "-",
+        rows.append((tx(n), ", ".join("%s %s" % kv for kv in sorted((d.get("versions") or {}).items())) or "-",
                      "<br>".join(sorted(d["paths"])[:3]) + (" ..." if len(d["paths"]) > 3 else ""),
                      len(d.get("users", ())), len(d.get("running", ())),
-                     "ja" if d.get("pqc_capable") else "nein", len(algs), ", ".join(vul[:12])))
-    L.append(_t(rows, ["Bibliothek", "Paket/Version", "Pfad(e)", "linkende Binaries", "laufende Prozesse", "PQC",
-                       "#Verfahren", "davon quantum-unsicher/gebrochen"]))
-    L.append("\nVollstaendige Listen: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, `raw/runtime/processes-crypto-libs.txt`.")
+                     yes_no(d.get("pqc_capable")), len(algs), ", ".join(vul[:12])))
+    L.append(_t(rows, [t("Bibliothek"), t("Paket/Version"), t("Pfad(e)"), t("linkende Binaries"),
+                       t("laufende Prozesse"), "PQC", t("#Verfahren"), t("davon quantum-unsicher/gebrochen")]))
+    L.append(t("\nVollstaendige Listen: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, "
+               "`raw/runtime/processes-crypto-libs.txt`."))
 
     # 5 Binaries
     b = A("binary")
-    L.append("\n## 5. Binaries mit eigener oder eingebetteter Kryptographie\n")
-    L.append("Erkennung ueber Byte-Signaturen bekannter Konstanten (AES-S-Box, SHA-2-Rundenkonstanten, Ed25519/P-256-"
-             "Parameter, ML-KEM/ML-DSA-zetas ...), eingebettete Versionsstrings (OpenSSL, BoringSSL, mbed TLS ...) und "
-             "Go-Build-Info. %d ELF-Dateien geprueft. Konstanten sind Indizien, keine Beweise.\n" % sysi.get("elf_scanned", 0))
-    rows = [(a["name"], "`%s`" % a["path"], a.get("package") or "-", a["detail"], ", ".join(a.get("constants", []))[:150],
-             ", ".join(a.get("embedded", []))[:80], ", ".join(a.get("linked", [])), _st(a["status"]))
+    L.append(t("\n## 5. Binaries mit eigener oder eingebetteter Kryptographie\n"))
+    L.append(t("Erkennung ueber Byte-Signaturen bekannter Konstanten (AES-S-Box, SHA-2-Rundenkonstanten, Ed25519/P-256-"
+               "Parameter, ML-KEM/ML-DSA-zetas ...), eingebettete Versionsstrings (OpenSSL, BoringSSL, mbed TLS ...) und "
+               "Go-Build-Info. %d ELF-Dateien geprueft. Konstanten sind Indizien, keine Beweise.\n",
+               sysi.get("elf_scanned", 0)))
+    rows = [(a["name"], "`%s`" % a["path"], a.get("package") or "-", tx(a["detail"]),
+             ", ".join(a.get("constants", []))[:150], ", ".join(a.get("embedded", []))[:80],
+             ", ".join(a.get("linked", [])), st(a["status"]))
             for a in sorted(b, key=lambda a: (a.get("priority") or 9, a["path"]))]
-    L.append(_t(rows[:300], ["Binary", "Pfad", "Paket", "Einordnung", "Konstanten", "eingebettet", "linkt", "Status"]))
+    L.append(_t(rows[:300], [t("Binary"), t("Pfad"), t("Paket"), t("Einordnung"), t("Konstanten"), t("eingebettet"),
+                             t("linkt"), "Status"]))
     if len(rows) > 300:
-        L.append("\n... %d weitere in der CBOM." % (len(rows) - 300))
+        L.append(t("\n... %d weitere in der CBOM.", len(rows) - 300))
 
     # 6 Protokolle
-    L.append("\n## 6. Protokolle und Konfigurationen\n")
+    L.append(t("\n## 6. Protokolle und Konfigurationen\n"))
     rows = []
     for a in A("protocol"):
         kex = a.get("kex", [])
-        rows.append((a["name"], a.get("service"), "ja" if a.get("exposed") else "nein",
-                     ", ".join(kex[:6]) + (" ..." if len(kex) > 6 else ""), _st(a.get("kex_status") or "unknown"),
-                     ", ".join(a.get("authentication", [])[:4]), _st(a["status"]), "; ".join(a.get("flags", []))))
-    L.append(_t(rows, ["Dienst/Konfiguration", "Programm", "erreichbar", "Schluesselaustausch (Praeferenz)",
-                       "Status KEX", "Authentisierung", "Gesamt", "Hinweise"]))
+        rows.append((tx(a["name"]), tx(a.get("service")), yes_no(a.get("exposed")),
+                     ", ".join(kex[:6]) + (" ..." if len(kex) > 6 else ""), st(a.get("kex_status") or "unknown"),
+                     ", ".join(a.get("authentication", [])[:4]), st(a["status"]), flags(a)))
+    L.append(_t(rows, [t("Dienst/Konfiguration"), t("Programm"), t("erreichbar"),
+                       t("Schluesselaustausch (Praeferenz)"), t("Status KEX"), t("Authentisierung"), t("Gesamt"),
+                       t("Hinweise")]))
     cfg = A("config") + A("keystore")
     if cfg:
         L.append("")
-        L.append(_t([(a["name"], a.get("format") or a.get("protocol"), a.get("path"), a.get("details"), _st(a["status"]))
-                     for a in cfg], ["Objekt", "Typ", "Pfad", "Details", "Status"]))
+        L.append(_t([(tx(a["name"]), a.get("format") or a.get("protocol"), a.get("path"), tx(a.get("details")),
+                      st(a["status"])) for a in cfg], [t("Objekt"), t("Typ"), t("Pfad"), t("Details"), "Status"]))
 
     # 7 Zertifikate
     certs = A("certificate")
     own = [c for c in certs if not c.get("ca_store")]
     store = [c for c in certs if c.get("ca_store")]
-    L.append("\n## 7. Zertifikate\n")
-    L.append("%d Zertifikate gesamt, davon %d in CA-Stores (Vertrauensanker) und %d sonstige.\n" % (len(certs), len(store), len(own)))
-    rows = [(c["name"][:60], c.get("key_algorithm"), c.get("signature_algorithm"), (c.get("not_after") or "")[:10],
-             "ja" if c.get("self_signed") else "nein", "`%s`" % c["path"], ", ".join(c.get("used_by", []))[:80] or "-",
-             _st(c["status"]), "; ".join(c.get("flags", []))) for c in sorted(own, key=lambda c: (c.get("priority") or 9))]
-    L.append(_t(rows, ["Subject (CN)", "Schluessel", "Signatur", "gueltig bis", "selbstsigniert", "Pfad", "genutzt von",
-                       "Status", "Hinweise"]))
+    L.append(t("\n## 7. Zertifikate\n"))
+    L.append(t("%d Zertifikate gesamt, davon %d in CA-Stores (Vertrauensanker) und %d sonstige.\n",
+               len(certs), len(store), len(own)))
+    rows = [(c["name"][:60], tx(c.get("key_algorithm")), c.get("signature_algorithm"), (c.get("not_after") or "")[:10],
+             yes_no(c.get("self_signed")), "`%s`" % c["path"], t.join(c.get("used_by", []), ", ")[:80] or "-",
+             st(c["status"]), flags(c)) for c in sorted(own, key=lambda c: (c.get("priority") or 9))]
+    L.append(_t(rows, [t("Subject (CN)"), t("Schluessel"), t("Signatur"), t("gueltig bis"), t("selbstsigniert"),
+                       t("Pfad"), t("genutzt von"), "Status", t("Hinweise")]))
     if store:
         agg = {}
         for c in store:
             agg[(c.get("key_algorithm"), c.get("signature_algorithm"))] = agg.get((c.get("key_algorithm"), c.get("signature_algorithm")), 0) + 1
-        L.append("\n**CA-Stores** (`%s`): Verteilung nach Schluessel/Signatur\n" % ", ".join(sorted({os.path.dirname(c["path"]) for c in store})[:6]))
-        L.append(_t([(k[0], k[1], v) for k, v in sorted(agg.items(), key=lambda kv: -kv[1])], ["Schluessel", "Signatur", "Anzahl"]))
+        L.append(t("\n**CA-Stores** (`%s`): Verteilung nach Schluessel/Signatur\n",
+                   ", ".join(sorted({os.path.dirname(c["path"]) for c in store})[:6])))
+        L.append(_t([(tx(k[0]), k[1], v) for k, v in sorted(agg.items(), key=lambda kv: -kv[1])],
+                    [t("Schluessel"), t("Signatur"), t("Anzahl")]))
 
     # 8 Schluessel
-    L.append("\n## 8. Schluessel\n")
+    L.append(t("\n## 8. Schluessel\n"))
     keys = A("private-key") + A("public-key") + A("dh-parameters") + A("csr")
-    rows = [(a["kind"], a.get("key_algorithm"), a.get("key_bits") or "", a.get("format"),
+    rows = [(a["kind"], tx(a.get("key_algorithm")), a.get("key_bits") or "", a.get("format"),
              "`%s`" % a["path"], (a.get("file") or {}).get("owner", "") + " " + (a.get("file") or {}).get("mode", ""),
-             a.get("package") or "-", ", ".join(a.get("used_by", []))[:80] or a.get("role", "-") or "-",
-             (a.get("spki") or "")[:30], _st(a["status"]), "; ".join(a.get("flags", [])))
+             a.get("package") or "-", t.join(a.get("used_by", []), ", ")[:80] or tx(a.get("role", "-")) or "-",
+             (a.get("spki") or "")[:30], st(a["status"]), flags(a))
             for a in sorted(keys, key=lambda a: (a.get("priority") or 9, a["kind"], a["path"]))]
-    L.append(_t(rows[:500], ["Art", "Algorithmus", "Bit", "Format", "Pfad", "Eigentuemer/Rechte", "Paket", "genutzt von",
-                             "Fingerprint", "Status", "Hinweise"]))
+    L.append(_t(rows[:500], [t("Art"), t("Algorithmus"), t("Bit"), t("Format"), t("Pfad"), t("Eigentuemer/Rechte"),
+                             t("Paket"), t("genutzt von"), t("Fingerprint"), "Status", t("Hinweise")]))
     if len(rows) > 500:
-        L.append("\n... %d weitere in der CBOM / findings.csv." % (len(rows) - 500))
-    L.append("\nPrivate Schluessel werden nie ausgelesen oder ausgegeben; erfasst sind nur Metadaten und der "
-             "Fingerprint des oeffentlichen Teils (SPKI-SHA256 bzw. OpenSSH-Fingerprint).")
+        L.append(t("\n... %d weitere in der CBOM / findings.csv.", len(rows) - 500))
+    L.append(t("\nPrivate Schluessel werden nie ausgelesen oder ausgegeben; erfasst sind nur Metadaten und der "
+               "Fingerprint des oeffentlichen Teils (SPKI-SHA256 bzw. OpenSSH-Fingerprint)."))
 
     # 9 Secrets
     sec = A("secret")
-    L.append("\n## 9. Secrets (redigiert)\n")
+    L.append(t("\n## 9. Secrets (redigiert)\n"))
     if sec:
-        L.append(_t([(a["rule"], "`%s`" % a["path"], a.get("line"), a.get("hint"),
+        L.append(_t([(tx(a["rule"]), "`%s`" % a["path"], a.get("line"), tx(a.get("hint")),
                       (a.get("file") or {}).get("owner", "") + " " + (a.get("file") or {}).get("mode", ""))
-                     for a in sec[:300]], ["Regel", "Datei", "Zeile", "Hinweis (gekuerzt)", "Eigentuemer/Rechte"]))
+                     for a in sec[:300]], [t("Regel"), t("Datei"), t("Zeile"), t("Hinweis (gekuerzt)"),
+                                           t("Eigentuemer/Rechte")]))
     else:
-        L.append("Keine Secrets gefunden.")
+        L.append(t("Keine Secrets gefunden."))
 
     # 10 Hinweise
-    L.append("\n## 10. Methodik, Werkzeuge, Einschraenkungen\n")
-    L.append("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste auf "
-             "diesem Host (`--no-probe` schaltet ab).")
-    L.append("- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`.")
+    L.append(t("\n## 10. Methodik, Werkzeuge, Einschraenkungen\n"))
+    L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste auf "
+               "diesem Host (`--no-probe` schaltet ab)."))
+    L.append(t("- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`."))
     tools = sysi.get("tools", {})
     if tools:
-        L.append("- Eingesetzte Werkzeuge: " + ", ".join("%s (%s)" % kv for kv in sorted(tools.items())))
+        L.append(t("- Eingesetzte Werkzeuge: %s", ", ".join("%s (%s)" % (k, tx(v)) for k, v in sorted(tools.items()))))
     for n in ctx.notes:
-        L.append("- " + n)
-    L.append("\n### Einstufung\n")
-    L.append(_t([(_st("broken"), "Bereits klassisch unsicher/abgekuendigt (MD5, SHA-1-Signaturen, RC4, DES/3DES, DSA, RSA < 2048, DH < 2048)."),
-                 (_st("vulnerable"), "Durch Shor-Algorithmus gebrochen: RSA, DH, ECDH/X25519, ECDSA, EdDSA."),
-                 (_st("legacy"), "Veraltet, nicht akut gebrochen (HMAC-SHA1, Blowfish, CAST5, ECB-Modus)."),
-                 (_st("hybrid"), "Klassisch + PQC kombiniert (z. B. X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519)."),
-                 (_st("safe"), "Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte CNSA 2.0 zeigt, ob zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS erfuellt ist.")],
-                ["Status", "Bedeutung"]))
-    L.append("\n### Mathematische Basis (Spalte Basis)\n")
-    L.append(_t([(_basis(b), BASIS_NOTE[b]) for b in ("lattice-module", "lattice-ntru", "lattice-unstructured", "hash", "code")],
-                ["Basis", "Einordnung (Stand 2026-12)"]))
+        L.append("- " + tx(n))
+    L.append(t("\n### Einstufung\n"))
+    L.append(_t([(st("broken"), t("Bereits klassisch unsicher/abgekuendigt (MD5, SHA-1-Signaturen, RC4, DES/3DES, DSA, "
+                                  "RSA < 2048, DH < 2048).")),
+                 (st("vulnerable"), t("Durch Shor-Algorithmus gebrochen: RSA, DH, ECDH/X25519, ECDSA, EdDSA.")),
+                 (st("legacy"), t("Veraltet, nicht akut gebrochen (HMAC-SHA1, Blowfish, CAST5, ECB-Modus).")),
+                 (st("hybrid"), t("Klassisch + PQC kombiniert (z. B. X25519MLKEM768, mlkem768x25519-sha256, "
+                                  "sntrup761x25519).")),
+                 (st("safe"), t("Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte "
+                                "CNSA 2.0 zeigt, ob zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS "
+                                "erfuellt ist."))],
+                ["Status", t("Bedeutung")]))
+    L.append(t("\n### Mathematische Basis (Spalte Basis)\n"))
+    L.append(_t([(_basis(b, t), t(BASIS_NOTE[b])) for b in ("lattice-module", "lattice-ntru", "lattice-unstructured",
+                                                            "hash", "code")],
+                [t("Basis"), t("Einordnung (Stand 2026-12)")]))
     return "\n".join(L) + "\n"
 
 
@@ -576,43 +608,48 @@ BASIS_NOTE = {
 }
 
 
-def _basis(b):
+def _basis(b, t=None):
     if not b:
         return ""
-    return ("%s %s" % (BASIS_ICON[b], BASIS_DE[b])) if b in BASIS_ICON else BASIS_DE.get(b, b)
+    t = t or Translator()
+    label = t.text(BASIS_DE.get(b, b))
+    return ("%s %s" % (BASIS_ICON[b], label)) if b in BASIS_ICON else label
 
 
-def pqc_trust_section(inv, s):
+def pqc_trust_section(inv, s, t=None):
     """Report-Abschnitt 'PQC-Vertrauenslage': wie viel haengt an gitterbasierter PQC, was ist hashbasiert?"""
-    L = ["\n**PQC-Vertrauenslage (Stand 2026-12)**\n"]
+    t = t or Translator()
+    L = [t("\n**PQC-Vertrauenslage (Stand 2026-12)**\n")]
     pq = {n: a for n, a in inv.algorithms.items() if a.get("basis") in PQ_BASES}
     if not pq:
-        L.append("Keine PQC-Verfahren gefunden. Die Gitter-Ergebnisse vom 2026-11 aendern daran nichts: RSA/ECC "
-                 "bleiben durch Shor gebrochen, die Migration hat Vorrang.")
+        L.append(t("Keine PQC-Verfahren gefunden. Die Gitter-Ergebnisse vom 2026-11 aendern daran nichts: RSA/ECC "
+                   "bleiben durch Shor gebrochen, die Migration hat Vorrang."))
         return L
-    L.append(_t([(_basis(b), ", ".join(sorted(n for n, a in pq.items() if a["basis"] == b)),
+    L.append(_t([(_basis(b, t), ", ".join(sorted(n for n, a in pq.items() if a["basis"] == b)),
                   s.get("by_pq_basis", {}).get(b, 0)) for b in PQ_BASES if any(a["basis"] == b for a in pq.values())],
-                ["Basis", "Verfahren", "Fundstellen"]))
+                [t("Basis"), t("Verfahren"), t("Fundstellen")]))
     lat = [n for n, a in pq.items() if a["basis"] in LATTICE_STRUCTURED]
     if lat:
-        L.append("\n🔶 Strukturierte Gitterverfahren (%s) bleiben empfohlen und quantum-resistent eingestuft. Seit "
-                 "2026-11-30 gibt es aber einen theoretischen Quantenangriff mit quasi-polynomieller Laufzeit auf "
-                 "Modul-Gitter; fuer die genormten Parameter ist er laut CIRG weit von praktisch. Empfehlung: hoechste "
-                 "Stufe (ML-KEM-1024/ML-DSA-87), Hybride mit anderer mathematischer Basis, Krypto-Agilitaet; fuer "
-                 "langlebige Signaturen hashbasierte Verfahren (SLH-DSA, LMS/XMSS). Details: "
-                 "`docs/pqc-vertrauenslage.md`." % ", ".join(sorted(lat)))
+        L.append(t("\n🔶 Strukturierte Gitterverfahren (%s) bleiben empfohlen und quantum-resistent eingestuft. Seit "
+                   "2026-11-30 gibt es aber einen theoretischen Quantenangriff mit quasi-polynomieller Laufzeit auf "
+                   "Modul-Gitter; fuer die genormten Parameter ist er laut CIRG weit von praktisch. Empfehlung: hoechste "
+                   "Stufe (ML-KEM-1024/ML-DSA-87), Hybride mit anderer mathematischer Basis, Krypto-Agilitaet; fuer "
+                   "langlebige Signaturen hashbasierte Verfahren (SLH-DSA, LMS/XMSS). Details: "
+                   "`docs/pqc-vertrauenslage.md`.", ", ".join(sorted(lat))))
     return L
 
 
 def write_csv(ctx, path):
+    t = translator(ctx)
     cols = ["priority", "status", "kind", "name", "path", "algorithms", "key_algorithm", "key_bits", "signature_algorithm",
             "not_after", "package", "used_by", "flags", "priority_reason", "pq_basis"]
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(cols)
         for a in sorted(ctx.inv.assets, key=lambda a: (a.get("priority") or 9, a["kind"])):
-            w.writerow([PRIO_DE.get(a.get("priority", 0)), STATUS_DE.get(a.get("status"), a.get("status")), a["kind"],
-                        a["name"], a.get("path") or "", ", ".join(a.get("algorithms", [])), a.get("key_algorithm", ""),
-                        a.get("key_bits", ""), a.get("signature_algorithm", ""), a.get("not_after", ""),
-                        a.get("package", ""), ", ".join(a.get("used_by", []) or []), "; ".join(a.get("flags", [])),
-                        a.get("priority_reason", ""), ", ".join(a.get("pq_basis") or [])])
+            w.writerow([prio_label(a.get("priority", 0), t), t.text(STATUS_DE.get(a.get("status"), a.get("status"))),
+                        a["kind"], t.text(a["name"]), a.get("path") or "", ", ".join(a.get("algorithms", [])),
+                        t.text(a.get("key_algorithm", "")), a.get("key_bits", ""), a.get("signature_algorithm", ""),
+                        a.get("not_after", ""), a.get("package", ""), t.join(a.get("used_by", []), ", "),
+                        t.join(a.get("flags", [])), t.text(a.get("priority_reason", "")),
+                        ", ".join(a.get("pq_basis") or [])])
