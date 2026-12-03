@@ -25,3 +25,22 @@ def test_builtin_rules(ctx, tmp_path):
     assert n == 2   # placeholder 'changeme' ignored
     for a in ctx.inv.assets:
         assert "Sup3rS3cretPw" not in str(a) and "IOSFODNN7" not in str(a)
+
+
+def test_auto_adds_builtin_findings_to_gitleaks(ctx, tmp_path, monkeypatch):
+    """gitleaks misses generic config passwords: auto mode must still report them, without duplicates."""
+    import pqcinv.scanners.secrets as sec
+    root = tmp_path / "srv"
+    (root / "app").mkdir(parents=True)
+    env = root / "app" / ".env"
+    env.write_text("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPL3\nDB_PASSWORD=Sup3rS3cretPw!\n")
+
+    def fake_gitleaks(c, roots):        # gitleaks reports only the AWS key on line 1
+        c.inv.add("secret", "aws-access-token", key=("secret", str(env), 1, "aws"), path=str(env), line=1,
+                  rule="AWS", hint="REDACTED", tool="gitleaks", status="unknown")
+        return 1
+    monkeypatch.setattr(sec, "scan_gitleaks", fake_gitleaks)
+    monkeypatch.setattr(ctx, "have", lambda t: t == "gitleaks")
+    sec.scan_secrets(ctx, [str(root)], tool="auto")
+    lines = sorted((a["line"], a["tool"]) for a in ctx.inv.assets if a["kind"] == "secret")
+    assert lines == [(1, "gitleaks"), (2, "pqc-inventory")]

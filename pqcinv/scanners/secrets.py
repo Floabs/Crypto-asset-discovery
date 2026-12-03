@@ -68,7 +68,8 @@ def scan_gitleaks(ctx, roots):
     return found
 
 
-def scan_builtin(ctx, roots):
+def scan_builtin(ctx, roots, skip_lines=frozenset()):
+    """Built-in rules; skip_lines = {(path, line)} already reported by gitleaks."""
     found = 0
     ctx.cmdlog.write("$ python: eingebaute Secret-Regeln (%s) ueber %s\n" % (", ".join(n for n, _ in RULES), " ".join(roots)))
     for path, st in iter_files(roots, skip=SKIP_DIRS + ("/etc/ssl/certs", "/usr/share")):
@@ -92,7 +93,7 @@ def scan_builtin(ctx, roots):
                 if name in GENERIC_RULES and not generic_ok:
                     continue
                 m = rx.search(line)
-                if not m:
+                if not m or (path, lineno) in skip_lines:
                     continue
                 val = m.group(1)
                 if name == "Passwort-Zuweisung" and (PLACEHOLDER.match(val) or val.startswith(("/", "$"))):
@@ -112,6 +113,12 @@ def scan_secrets(ctx, roots=None, tool="auto"):
     if tool in ("auto", "gitleaks") and ctx.have("gitleaks"):
         n = scan_gitleaks(ctx, roots)
         ctx.inv.system["secret_tool"] = "gitleaks"
+        if tool == "auto":
+            # gitleaks has no generic config-password rules and skips some key ids: built-in rules add
+            # what it missed, never a second finding for a line gitleaks already reported
+            seen = {(a.get("path"), a.get("line")) for a in ctx.inv.assets if a["kind"] == "secret"}
+            n += scan_builtin(ctx, roots, skip_lines=seen)
+            ctx.inv.system["secret_tool"] = "gitleaks + eingebaute Regeln"
     else:
         if tool == "gitleaks":
             ctx.note("gitleaks nicht installiert - eingebaute Regeln verwendet")

@@ -19,6 +19,7 @@
 - [x] 3.3 Repository-signing keyrings of all families as trust anchors (P4); unit tests
 - [x] 3.4 Fix PEM certificates never being parsed (bytes into text-mode subprocess); regression test
 - [x] 3.5 Explicit scan roots win over the skip list; `DB_PASSWORD=`-style secrets; unit tests
+- [x] 3.6 rpm file index with `%{=NAME}` (rpm >= 4.17 rejects scalar tags in file iterators); built-in secret rules also when gitleaks runs; unit test
 
 ## 4. Distribution tests
 

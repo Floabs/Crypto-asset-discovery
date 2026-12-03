@@ -106,7 +106,7 @@ class PackageDB:
             pass
 
     def _load_rpm(self):
-        args = ["rpm", "-qa", "--qf", "[%{FILENAMES}\\t%{NAME}\\n]"]
+        args = ["rpm", "-qa", "--qf", "[%{FILENAMES}\\t%{=NAME}\\n]"]
         if self.root != "/":
             args[1:1] = ["--root", self.root]
         for line in self._run(args).splitlines():

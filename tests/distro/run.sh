@@ -57,6 +57,9 @@ fail=0
 for r in "${ROWS[@]}"; do
   name=$(awk '{print $1}' <<<"$r")
   read -r rc _ < "$OUT/$name/result" 2>/dev/null || rc=1
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then      # full log in CI, collapsed
+    echo "::group::$name log"; cat "$OUT/$name/log.txt"; echo "::endgroup::"
+  fi
   if [[ "$rc" != 0 ]]; then
     fail=1
     echo "---- $name: last lines of log"

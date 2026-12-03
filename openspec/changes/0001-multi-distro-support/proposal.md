@@ -22,7 +22,9 @@ on every family instead of a manual run on one VM.
 - CBOM metadata records OS id, family and package database.
 - Bug fixes found by the new tests: PEM certificates were never parsed (bytes passed to a
   text-mode subprocess), explicit scan roots below /tmp were skipped, `DB_PASSWORD=`-style
-  assignments were not detected.
+  assignments were not detected, rpm ownership was empty on current rpm versions (scalar tag
+  inside a file iterator), and with gitleaks installed the built-in rules were skipped although
+  gitleaks misses generic config passwords (built-in rules now always run, deduplicated per line).
 - `tests/distro/`: one fresh container per distribution (10 images), install + root and
   unprivileged scan with fixtures, 22 assertions, strict CycloneDX 1.6 validation; runs in
   parallel locally (`tests/distro/run.sh`) and as a GitHub Actions matrix, one job per
@@ -42,6 +44,7 @@ on every family instead of a manual run on one VM.
   for every package database.
 - `key-material-inventory`: repository-signing keyrings of all families are trust anchors.
 - `runtime-crypto-probing`: listening sockets discovered without `ss`.
+- `secret-detection`: built-in rules always run, gitleaks adds to them.
 - `inventory-output`: purl type follows the package database; host platform metadata in the CBOM.
 
 ## Affected families
