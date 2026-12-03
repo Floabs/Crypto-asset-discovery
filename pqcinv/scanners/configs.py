@@ -25,7 +25,10 @@ def service_of(cfg):
         return {"ssh": "sshd/ssh", "apache2": "Apache httpd", "letsencrypt": "certbot",
                 "postfix": "Postfix", "dovecot": "Dovecot", "nginx": "nginx", "openvpn": "OpenVPN",
                 "ipsec.conf": "strongSwan", "swanctl": "strongSwan", "wireguard": "WireGuard",
-                "haproxy": "HAProxy", "apt": "APT"}.get(svc, svc)
+                "haproxy": "HAProxy", "apt": "APT", "postgresql": "PostgreSQL", "mysql": "MySQL/MariaDB",
+                "my.cnf.d": "MySQL/MariaDB", "bind": "BIND", "named": "BIND", "unbound": "Unbound",
+                "knot": "Knot DNS", "kubernetes": "Kubernetes", "rancher": "k3s/RKE2",
+                "krb5kdc": "Kerberos KDC"}.get(svc, svc)
     return cfg
 
 
@@ -183,13 +186,7 @@ def scan_tls_configs(ctx):
         _webserver_blocks(ctx, "Apache httpd", txt, r"(?im)^\s*SSLProtocol\s+(.+)$", r"(?im)^\s*SSLCipherSuite\s+(.+)$",
                           r"(?im)^\s*SSLOpenSSLConfCmd\s+(?:Curves|Groups)\s+(.+)$", r"(?im)^\s*SSLCertificateFile\s+(\S+)")
     # Postfix / Dovecot / HAProxy
-    if ctx.have("postconf"):
-        o = ctx.run(["postconf", "-n"], raw="configs/postconf-n.txt")
-        v = dict(re.findall(r"^(\S+)\s*=\s*(.*)$", o, re.M))
-        if any(k.startswith(("smtpd_tls", "smtp_tls")) for k in v):
-            _proto(ctx, "Postfix SMTP-TLS", protocol="tls", path="/etc/postfix/main.cf", service="Postfix",
-                   kex=re.split(r"[\s:,]+", v.get("tls_eecdh_auto_curves", "")),
-                   extra={k: x for k, x in v.items() if "tls" in k})
+    scan_postfix(ctx)
     if ctx.have("doveconf"):
         o = ctx.run(["doveconf", "-n"], raw="configs/doveconf-n.txt")
         v = dict(re.findall(r"^\s*(ssl\w*)\s*=\s*(.*)$", o, re.M))
@@ -202,6 +199,89 @@ def scan_tls_configs(ctx):
         ctx.save_raw("configs/haproxy.cfg", txt)
         _webserver_blocks(ctx, "HAProxy", txt, r"ssl-min-ver\s+(\S+)", r"ssl-default-bind-ciphers\s+(\S+)",
                           r"(?:ssl-default-bind-curves|curves)\s+(\S+)", r"\bcrt\s+(\S+)")
+
+
+POSTFIX_KEYS = ("smtpd_tls_security_level", "smtp_tls_security_level", "smtpd_tls_mandatory_protocols",
+                "smtpd_tls_protocols", "smtp_tls_mandatory_protocols", "smtpd_tls_mandatory_ciphers",
+                "smtpd_tls_ciphers", "tls_high_cipherlist", "tls_medium_cipherlist", "tls_eecdh_auto_curves",
+                "tls_ffdhe_auto_groups", "smtpd_tls_cert_file", "smtpd_tls_chain_files", "smtpd_tls_eecdh_grade",
+                "smtpd_tls_exclude_ciphers", "tls_config_file")
+OLD_TLS = ("SSLv3", "TLSv1", "TLSv1.1")
+
+
+def postfix_old_protocols(spec):
+    """Veraltete Protokolle, die eine Postfix-Protokollangabe zulaesst (>=X, Ausschluss- oder Positivliste)."""
+    spec = (spec or "").strip()
+    if not spec:
+        return []
+    m = re.search(r">=\s*(SSLv3|TLSv1(?:\.\d)?)", spec)
+    if m:
+        return [p for p in OLD_TLS if OLD_TLS.index(p) >= OLD_TLS.index(m.group(1))] if m.group(1) in OLD_TLS else []
+    toks = [t for t in re.split(r"[\s,:]+", spec) if t]
+    incl = [t for t in toks if not t.startswith("!")]
+    excl = {t[1:] for t in toks if t.startswith("!")}
+    return [p for p in OLD_TLS if p in incl] if incl else [p for p in OLD_TLS if p not in excl]
+
+
+def parse_main_cf(text):
+    """Postfix main.cf: name = wert, Fortsetzungszeilen beginnen mit Leerraum."""
+    conf, key = {}, None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0].isspace() and key:
+            conf[key] += " " + line.strip()
+            continue
+        m = re.match(r"^([\w.-]+)\s*=\s*(.*)$", line)
+        if m:
+            key = m.group(1)
+            conf[key] = m.group(2).strip()
+    return conf
+
+
+def scan_postfix(ctx, root="/", live=None):
+    """Postfix-TLS mit effektiven Werten (inkl. Standardwerten); ohne postconf aus main.cf."""
+    live = (os.path.abspath(root) == "/") if live is None else live
+    main_cf = os.path.join(root, "etc/postfix/main.cf")
+    if live and ctx.have("postconf"):
+        ctx.run(["postconf", "-n"], raw="configs/postconf-n.txt")
+        o = ctx.run(["postconf"] + list(POSTFIX_KEYS), raw="configs/postconf-tls.txt")
+        v = dict(re.findall(r"^(\S+)\s*=\s*(.*)$", o, re.M))
+        source = "postconf (effektiv)"
+        if not v:
+            return
+    elif os.path.isfile(main_cf):
+        try:
+            txt = open(main_cf, errors="replace").read()
+        except OSError:
+            return
+        ctx.save_raw("configs/postfix-main.cf", txt)
+        v = parse_main_cf(txt)
+        source = "main.cf (nur explizite Werte)"
+        ctx.note("postconf nicht verfuegbar: Postfix-Standardwerte (z. B. tls_eecdh_auto_curves) nicht aufgeloest")
+    else:
+        return
+    kex = [x for x in re.split(r"[\s:,]+", v.get("tls_eecdh_auto_curves", "") + " " +
+                                v.get("tls_ffdhe_auto_groups", "")) if x]
+    grade = (v.get("smtpd_tls_mandatory_ciphers") or "medium").strip()
+    spec = v.get("tls_%s_cipherlist" % grade, "")
+    suites = []
+    if spec and live and ctx.have("openssl"):
+        suites = [l.split()[0] for l in ctx.run(["openssl", "ciphers", "-v", re.sub(r"[\s,]+", ":", spec)],
+                                                 record=True).splitlines() if l.strip() and not l.startswith("Error")]
+    level = (v.get("smtpd_tls_security_level") or "").strip()
+    flags = []
+    if level in ("", "none") and not v.get("smtpd_tls_cert_file") and not v.get("smtpd_tls_chain_files"):
+        flags.append("smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)" % (level or "leer"))
+    old = postfix_old_protocols(v.get("smtpd_tls_mandatory_protocols", ""))
+    if old:
+        flags.append("veraltete Protokolle nicht ausgeschlossen (smtpd_tls_mandatory_protocols): %s" % ", ".join(old))
+    if not kex:
+        flags.append("tls_eecdh_auto_curves nicht ermittelt: OpenSSL-/Postfix-Standard")
+    a = _proto(ctx, "Postfix SMTP-TLS", protocol="tls", path="/etc/postfix/main.cf", service="Postfix",
+               kex=kex, suites=suites, extra=dict({k: x for k, x in v.items() if "tls" in k}, source=source))
+    if a is not None:
+        a["flags"] = a.get("flags", []) + flags
 
 
 def _webserver_blocks(ctx, name, text, rx_proto, rx_ciph, rx_groups, rx_cert):
@@ -364,8 +444,10 @@ def scan_kernel(ctx):
 
 
 def scan_configs(ctx):
-    ctx.log("[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel")
-    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel):
+    from .services import scan_services
+    ctx.log("[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, "
+            "Datenbanken, DNSSEC, Kubernetes")
+    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel, scan_services):
         try:
             fn(ctx)
         except Exception as ex:   # ein fehlerhafter Teilscan darf den Rest nicht abbrechen
