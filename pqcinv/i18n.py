@@ -20,7 +20,7 @@ DEFAULT_LANG = "de"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
 ARG_IDS = frozenset([
-    "OpenPGP-%s", "requirepass: %s; ACL-Benutzer: %d; aclfile: %s", "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt", "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt", "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt", "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
+    "Image entpacken: %d %s nicht angelegt", "OpenPGP-%s", "requirepass: %s; ACL-Benutzer: %d; aclfile: %s", "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt", "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt", "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt", "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
 ])
 
 # Texts that are identical in every language (product, standard and algorithm names). Listed so that the coverage
@@ -450,6 +450,109 @@ EN = {
     "gnutls-cli und gpg beschreiben den scannenden Host und entfallen":
         "Image scan: algorithms supported by libraries taken from symbol tables only (readelf); openssl list, ssh -Q, "
         "gnutls-cli and gpg describe the scanning host and are skipped",
+    # ------------------------------------------------------------------ image archives / OCI layouts (0013)
+    'Image-Scan von %s (%s, %s, %d Layer): offline entpackt in ein privates Temp-Verzeichnis, nichts aus dem Image wird ausgefuehrt; Pfade sind Pfade im Image':
+        'Image scan of %s (%s, %s, %d layers): unpacked offline into a private temporary directory, nothing from the image is executed; paths are paths inside the image',
+    'Image entpacken: %d %s nicht angelegt':
+        'Image unpacking: %d %s not created',
+    'Geraetedateien, FIFOs und Sockets':
+        'device files, FIFOs and sockets',
+    'Hardlinks ohne Ziel im Image':
+        'hardlinks without a target in the image',
+    'Eintraege mit ungueltigem Namen (z. B. Whiteout .wh..)':
+        'entries with an invalid name (e.g. whiteout .wh..)',
+    'Eintraege tiefer als 256 Verzeichnisebenen':
+        'entries deeper than 256 directory levels',
+    'Image zu aufwendig zu entpacken (Symlink-Ketten): mehr als %d Aufloesungsschritte':
+        'image too expensive to unpack (symlink chains): more than %d resolution steps',
+    'Image-Konfiguration %s ohne rootfs.diff_ids: Layer nicht pruefbar':
+        'image configuration %s without rootfs.diff_ids: layers cannot be verified',
+    'Image-Manifest %s hat kein erwartetes Format':
+        'image manifest %s has an unexpected format',
+    'Image-Archiv hat ein unerwartetes Format (%s: %s)':
+        'image archive has an unexpected format (%s: %s)',
+    '- Image-Scan (`--image`) ist **read-only** und vollstaendig offline: das Archiv wird nur gelesen, die Layer werden in ein privates Temp-Verzeichnis entpackt und danach geloescht, nichts aus dem Image wird ausgefuehrt.':
+        '- The image scan (`--image`) is **read-only** and fully offline: the archive is only read, the layers are unpacked into a private temporary directory that is deleted afterwards, nothing from the image is executed.',
+    'Eintraege unter einer Datei statt einem Verzeichnis':
+        'entries below a file instead of a directory',
+    'leere Symlinks':
+        'empty symlinks',
+    'Archiv enthaelt mehrere Images/Plattformen - mit --image-ref bzw. --platform waehlen: %s':
+        'archive contains several images/platforms - choose one with --image-ref or --platform: %s',
+    'Ungueltiger Digest im Image: %s':
+        'invalid digest in the image: %s',
+    'Digest stimmt nicht: %s (erwartet %s, gelesen %s)':
+        'digest mismatch: %s (expected %s, read %s)',
+    'manifest.json hat kein erwartetes Format':
+        'manifest.json has an unexpected format',
+    'Image-Konfiguration %s hat kein erwartetes Format':
+        'image configuration %s has an unexpected format',
+    'Kein Image im Archiv gefunden':
+        'no image found in the archive',
+    'Kein Image passt zu --image-ref/--platform. Im Archiv: %s':
+        'no image matches --image-ref/--platform. In the archive: %s',
+    'Image zu gross: %s ueberschreitet die Grenze (--image-max-gb)':
+        'image too large: %s exceeds the limit (--image-max-gb)',
+    'Datei fehlt im Image: %s':
+        'file missing in the image: %s',
+    '%s ist zu gross (> %d MB)':
+        '%s is too large (> %d MB)',
+    '%s ist kein gueltiges JSON (%s)':
+        '%s is not valid JSON (%s)',
+    'Image-Index zu tief verschachtelt':
+        'image index nested too deeply',
+    'Image-Archiv enthaelt mehr als %d Images':
+        'image archive contains more than %d images',
+    'Image hat mehr als %d Dateien (Schutz gegen Inode-Bomben)':
+        'image has more than %d files (inode bomb protection)',
+    'Image zu gross: entpackt mehr als %d GB (--image-max-gb)':
+        'image too large: unpacks to more than %d GB (--image-max-gb)',
+    'Layer %s ist zstd-komprimiert: Python >= 3.14 oder das Werkzeug zstd noetig (oder umkomprimieren: skopeo copy --dest-compress-format gzip)':
+        'layer %s is zstd-compressed: needs Python >= 3.14 or the zstd tool (or recompress: skopeo copy --dest-compress-format gzip)',
+    '--image %s ist weder Datei noch Verzeichnis':
+        '--image %s is neither a file nor a directory',
+    'Image hat mehr als %d Layer':
+        'image has more than %d layers',
+    'Image-Konfiguration passt nicht zum Manifest: %d diff_ids, %d Layer':
+        'image configuration does not match the manifest: %d diff_ids, %d layers',
+    'Kein Image-Archiv (tar) und kein Image-Verzeichnis: %s (%s)':
+        'not an image archive (tar) and not an image directory: %s (%s)',
+    'Image-Archiv beschaedigt: %s (%s)':
+        'image archive damaged: %s (%s)',
+    'Layer %s beschaedigt oder nicht lesbar (%s)':
+        'layer %s damaged or unreadable (%s)',
+    '%s ist weder OCI-Layout (oci-layout, index.json) noch Docker-Archiv (manifest.json)':
+        '%s is neither an OCI layout (oci-layout, index.json) nor a Docker archive (manifest.json)',
+    'Layer-Blob fehlt im Archiv: %s':
+        'layer blob missing in the archive: %s',
+    'Image-Archiv hat mehr als %d Eintraege':
+        'image archive has more than %d entries',
+    'Verschluesselter Layer %s wird nicht unterstuetzt':
+        'encrypted layer %s is not supported',
+    'Layer-Eintrag groesser als angegeben: %s':
+        'layer entry larger than declared: %s',
+    'Image-Archiv oder OCI-Layout offline scannen (docker save, podman save, skopeo copy oci:/oci-archive:); Layer werden in ein privates Temp-Verzeichnis entpackt, nichts wird ausgefuehrt':
+        'scan an image archive or OCI layout offline (docker save, podman save, skopeo copy oci:/oci-archive:); layers are unpacked into a private temporary directory, nothing is executed',
+    'Image im Archiv waehlen, wenn es mehrere enthaelt (Tag oder Digest)':
+        'choose the image when the archive contains several (tag or digest)',
+    'Plattform eines Multi-Plattform-Images waehlen, z. B. linux/arm64':
+        'choose the platform of a multi-platform image, e.g. linux/arm64',
+    'max. entpackte Groesse des Images in GB (Standard: 16)':
+        'max. unpacked size of the image in GB (default: 16)',
+    '--image-ref und --platform gelten nur mit --image':
+        '--image-ref and --platform only apply with --image',
+    '--root %s ist ein Image-Archiv/OCI-Layout, kein Root-Dateisystem: --image %s verwenden':
+        '--root %s is an image archive/OCI layout, not a root file system: use --image %s',
+    '[pqc-inventory] Entpacke Image %s ...':
+        '[pqc-inventory] Unpacking image %s ...',
+    '--image und --root schliessen sich aus':
+        '--image and --root are mutually exclusive',
+    '--image-max-gb muss mindestens 1 sein':
+        '--image-max-gb must be at least 1',
+    'Image nicht entpackbar: %s':
+        'image cannot be unpacked: %s',
+    'Image %s (%s), %s (offline, nicht ausgefuehrt)':
+        'Image %s (%s), %s (offline, not run)',
     # ------------------------------------------------------------ 0011 Dovecot, Exim, OpenLDAP, Redis, MongoDB
     "Dovecot Authentisierung (%s)": "Dovecot authentication (%s)",
     "auth_mechanisms: %s; Passwortschema: %s": "auth_mechanisms: %s; password scheme: %s",
