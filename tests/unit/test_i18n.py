@@ -455,14 +455,14 @@ def test_cli_english_outputs_and_language_neutral_cbom(tmp_path):
     os.chmod(str(d / "weak.key"), 0o644)
     token = "a1B2c3D4e5" * 4
     (d / ".env").write_text("GITHUB_TOKEN=ghp_" + token + "\n")
-    # fixed hash seed: the CBOM itself is not yet run-to-run deterministic (set order decides e.g. the primitive of a
-    # bare "RSA" entry; pre-existing, reported separately). This test is about language neutrality only.
-    seed = {"PYTHONHASHSEED": "0"}
+    # different hash seeds per language on purpose: the CBOM must be neutral to the language AND to set order
+    # (invariant 3; see tests/unit/test_determinism.py)
+    seeds = {"de": {"PYTHONHASHSEED": "1"}, "en": {"PYTHONHASHSEED": "2"}}
     common = ["-m", "keys,secrets,configs", "--key-paths", str(d), "--secret-paths", str(d), "--no-probe"]
     outs = {}
     for lang in LANGS:
         out = tmp_path / lang
-        r = _run(["-o", str(out), "--lang", lang] + common, env=seed)
+        r = _run(["-o", str(out), "--lang", lang] + common, env=seeds[lang])
         assert r.returncode == 2, r.stdout + r.stderr
         outs[lang] = (out, r.stdout)
     out, console = outs["en"]

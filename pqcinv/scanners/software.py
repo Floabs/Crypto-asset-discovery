@@ -273,7 +273,7 @@ def scan_libraries(ctx):
     if ctx.have("readelf"):
         for name, d in inv.libraries.items():
             found = set()
-            for path in list(d["paths"])[:3]:
+            for path in sorted(d["paths"])[:3]:
                 o = ctx.run(["readelf", "--dyn-syms", "-W", path], record=True, timeout=60)
                 for line in o.splitlines():
                     parts = line.split()
