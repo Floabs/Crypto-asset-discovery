@@ -18,6 +18,8 @@ import re
 LANGS = ("de", "en")
 DEFAULT_LANG = "de"
 SEPARATORS = ("; ", " / ", ", ")
+# templates whose captured value is itself a message id (all other captured values are host data)
+ARG_IDS = frozenset(["OpenPGP-%s"])
 
 # Texts that are identical in every language (product, standard and algorithm names). Listed so that the coverage
 # test can tell "checked, nothing to translate" from "forgotten".
@@ -32,14 +34,18 @@ NEUTRAL = frozenset([
     "libargon2", "libb2 (BLAKE2)", "libcryptsetup", "Libgcrypt", "libkcapi (Kernel Crypto API)", "libmcrypt",
     "liboqs (Open Quantum Safe)", "libsecp256k1", "libsodium", "libssh", "libssh2", "LibTomCrypt", "libvirt",
     "libvirt-TLS", "Linux-Kernel", "LUKS %s", "Mbed TLS", "MIT Kerberos (k5crypto)", "Mozilla NSS", "Nettle",
-    "Nettle (hogweed, Public-Key)", "nginx", "ntlm auth=%s, server min protocol=%s", "OK", "OpenAI/Anthropic API Key",
+    "nginx", "ntlm auth=%s, server min protocol=%s", "OK", "OpenAI/Anthropic API Key",
     "OpenPGP %s %s", "OpenSSH", "OpenSSH-Client (ssh)", "OpenSSH-Server (sshd)", "OpenSSL", "OpenSSL libcrypto",
     "OpenSSL libssl", "OpenVPN", "OpenVPN %s", "P1", "p11-kit (PKCS#11)", "pacman", "pacman-key", "PAM/login",
     "PKI-Material", "Postfix", "Postfix SMTP-TLS", "pqc-inventory %s", "Python requests", "REDACTED (gitleaks)",
-    "root", "RPM (dnf)", "RPM (dnf/yum/zypper)", "RPM (zypper)", "RSA < 2048 Bit", "Samba", "Samba (smb.conf)",
+    "root", "RPM (dnf)", "RPM (dnf/yum/zypper)", "RPM (zypper)", "Samba", "Samba (smb.conf)",
     "scrypt/bcrypt", "Slack Token", "ssh", "SSH-Public-Key", "sshd", "Status", "Stripe Secret Key", "strongSwan",
     "TLS-Material", "tor", "TPM2 TSS", "VPN-Material", "WireGuard", "WireGuard %s", "WireGuard PrivateKey", "wolfSSL",
     "yescrypt/Argon2id", "zypper",
+    # constant signatures of the binary scan (technical names)
+    "AES (S-Box)", "AES (inverse S-Box)", "Camellia (Sigma)", "ChaCha20/Salsa20 (sigma)", "DES (S-Box 1)",
+    "ML-DSA/Dilithium (zetas)", "ML-KEM/Kyber (zetas)", "RSA PKCS#1 v1.5 (DigestInfo SHA-256)", "SHA-1 (IV)",
+    "SHA-256 (K)", "SHA-512 (K)", "SM4 (S-Box)",
 ])
 
 EN = {
@@ -180,6 +186,7 @@ EN = {
     "PQ-Hybrid-Unterstuetzung nicht pruefbar (lokales OpenSSL < 3.5)":
         "PQ hybrid support not testable (local OpenSSL < 3.5)",
     "abgelaufen": "expired",
+    "RSA < 2048 Bit": "RSA < 2048 bits",
     "gueltig ueber 2030 hinaus (CNSA-2.0-Frist)": "valid beyond 2030 (CNSA 2.0 deadline)",
     "privater Schluessel weltlesbar!": "private key world-readable!",
     "unverschluesselt gespeichert": "stored unencrypted",
@@ -214,7 +221,7 @@ EN = {
         "Processes use an already replaced (deleted) version of a crypto library - restart after updates: %s",
     "[runtime] Laufzeit: lauschende Dienste und Prozesse mit Krypto-Bibliotheken":
         "[runtime] Runtime: listening services and processes with crypto libraries",
-    "   %d moegliche Secrets": "   %d possible secrets",
+    "   %d moegliche Secrets": "   %d possible secret(s)",
     "[secrets] Secrets (redigiert)": "[secrets] Secrets (redacted)",
     "gitleaks nicht installiert - eingebaute Regeln verwendet": "gitleaks not installed - using built-in rules",
     "   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto":
@@ -289,10 +296,22 @@ EN = {
     "eingebaute Regeln": "built-in rules",
     "gitleaks + eingebaute Regeln": "gitleaks + built-in rules",
     "keine": "none",
+    "Linux-Kernel Crypto API": "Linux kernel Crypto API",
+    "Nettle (hogweed, Public-Key)": "Nettle (hogweed, public key)",
+    "AES (T-Tabelle)": "AES (T-table)",
+    "MD5 (T-Tabelle)": "MD5 (T-table)",
+    "Keccak/SHA-3 (Rundenkonstanten)": "Keccak/SHA-3 (round constants)",
+    "Ed25519 (Kurvenparameter d)": "Ed25519 (curve parameter d)",
+    "NIST P-256 (Parameter b)": "NIST P-256 (parameter b)",
+    "Blowfish (P-Array)": "Blowfish (P-array)",
     "%s...(%d Zeichen)": "%s...(%d characters)",
     "libxcrypt (Passwort-Hashing)": "libxcrypt (password hashing)",
     "installiert": "installed",
+}
 
+# Fixed texts of the report and CLI themselves (headings, column names, sentences). Used only by ``Translator()``
+# calls in output.py/cli.py, never to match text from a host, so a certificate called "Datei, Pfad" stays as it is.
+UI = {
     # ------------------------------------------------------------------ report.md (output.build_report)
     "# Krypto-Inventar (CBOM) – %s\n": "# Crypto inventory (CBOM) – %s\n",
     "Eigenschaft": "Property",
@@ -362,7 +381,7 @@ EN = {
     "Basis": "Basis",
     "NIST-Level": "NIST level",
     "Fundorte": "Locations",
-    "gefunden in": "found in",
+    "gefunden in": "Found in",
     "ja": "yes",
     "nein": "no",
     "\n### 3.2 Von Bibliotheken unterstuetzt (nicht zwingend genutzt)\n":
@@ -371,10 +390,10 @@ EN = {
     "Bibliothek": "Library",
     "Paket/Version": "Package/version",
     "Pfad(e)": "Path(s)",
-    "linkende Binaries": "linking binaries",
-    "laufende Prozesse": "running processes",
+    "linkende Binaries": "Linking binaries",
+    "laufende Prozesse": "Running processes",
     "#Verfahren": "#algorithms",
-    "davon quantum-unsicher/gebrochen": "of which quantum-vulnerable/broken",
+    "davon quantum-unsicher/gebrochen": "Of which quantum-vulnerable/broken",
     "\nVollstaendige Listen: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, `raw/runtime/processes-crypto-libs.txt`.":
         "\nFull lists: `raw/libs/`, `raw/binaries/linked-crypto.tsv`, `raw/runtime/processes-crypto-libs.txt`.",
     "\n## 5. Binaries mit eigener oder eingebetteter Kryptographie\n":
@@ -390,13 +409,13 @@ EN = {
     "Paket": "Package",
     "Einordnung": "Classification",
     "Konstanten": "Constants",
-    "eingebettet": "embedded",
-    "linkt": "links",
+    "eingebettet": "Embedded",
+    "linkt": "Links",
     "\n... %d weitere in der CBOM.": "\n... %d more in the CBOM.",
     "\n## 6. Protokolle und Konfigurationen\n": "\n## 6. Protocols and configurations\n",
     "Dienst/Konfiguration": "Service/configuration",
     "Programm": "Program",
-    "erreichbar": "reachable",
+    "erreichbar": "Reachable",
     "Schluesselaustausch (Praeferenz)": "Key exchange (preference)",
     "Status KEX": "KEX status",
     "Authentisierung": "Authentication",
@@ -407,13 +426,13 @@ EN = {
     "Details": "Details",
     "\n## 7. Zertifikate\n": "\n## 7. Certificates\n",
     "%d Zertifikate gesamt, davon %d in CA-Stores (Vertrauensanker) und %d sonstige.\n":
-        "%d certificates in total, %d of them in CA stores (trust anchors) and %d others.\n",
+        "%d certificates in total: %d in CA stores (trust anchors), %d other(s).\n",
     "Subject (CN)": "Subject (CN)",
     "Schluessel": "Key",
     "Signatur": "Signature",
-    "gueltig bis": "valid until",
-    "selbstsigniert": "self-signed",
-    "genutzt von": "used by",
+    "gueltig bis": "Valid until",
+    "selbstsigniert": "Self-signed",
+    "genutzt von": "Used by",
     "\n**CA-Stores** (`%s`): Verteilung nach Schluessel/Signatur\n":
         "\n**CA stores** (`%s`): distribution by key/signature\n",
     "\n## 8. Schluessel\n": "\n## 8. Keys\n",
@@ -425,7 +444,7 @@ EN = {
     "\n... %d weitere in der CBOM / findings.csv.": "\n... %d more in the CBOM / findings.csv.",
     "\nPrivate Schluessel werden nie ausgelesen oder ausgegeben; erfasst sind nur Metadaten und der Fingerprint des "
     "oeffentlichen Teils (SPKI-SHA256 bzw. OpenSSH-Fingerprint).":
-        "\nPrivate keys are never read out or written; only metadata and the fingerprint of the public part "
+        "\nPrivate keys are never read out or output; only metadata and the fingerprint of the public part "
         "(SPKI SHA-256 or OpenSSH fingerprint) are recorded.",
     "\n## 9. Secrets (redigiert)\n": "\n## 9. Secrets (redacted)\n",
     "Regel": "Rule",
@@ -453,8 +472,8 @@ EN = {
         "Classical + PQC combined (e.g. X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519).",
     "Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte CNSA 2.0 zeigt, ob "
     "zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS erfuellt ist.":
-        "Quantum-resistant: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Column CNSA 2.0 shows whether "
-        "AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS is met as well.",
+        "Quantum-resistant: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. The CNSA 2.0 column shows "
+        "whether AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS is also met.",
     "\n### Mathematische Basis (Spalte Basis)\n": "\n### Mathematical basis (column Basis)\n",
     "Einordnung (Stand 2026-12)": "Assessment (as of 2026-12)",
     "ML-KEM, ML-DSA (und Hybride damit). Theoretischer quasi-polynomieller Quantenangriff (Anthropic, 2026-11-30); "
@@ -515,8 +534,9 @@ class Translator:
         if lang not in LANGS:
             raise ValueError("unsupported language: %r (supported: %s)" % (lang, ", ".join(LANGS)))
         self.lang = lang
-        self.catalog = EN if lang == "en" else {}
-        self.missing = set()        # message ids without translation (own texts, pieces of compound texts)
+        self.catalog = EN if lang == "en" else {}            # texts from scanners/classifier (text())
+        self.ui = dict(UI, **EN) if lang == "en" else {}      # own fixed texts (__call__)
+        self.missing = set()        # own message ids (``__call__``) without translation, for tests
         if lang not in Translator._cache:
             tpl = [(k, _template_rx(k)) for k in self.catalog if "%s" in k or "%d" in k]
             Translator._cache[lang] = sorted(tpl, key=lambda kv: -len(re.sub(r"%[sd]", "", kv[0])))
@@ -530,8 +550,8 @@ class Translator:
         """Translate a fixed text owned by the caller; ``args`` fill its %s/%d placeholders."""
         s = msgid
         if not self.identity:
-            if msgid in self.catalog:
-                s = self.catalog[msgid]
+            if msgid in self.ui:
+                s = self.ui[msgid]
             elif msgid not in NEUTRAL:
                 self.missing.add(msgid)
         return s % args if args else s
@@ -540,32 +560,35 @@ class Translator:
         """Translate text produced elsewhere (scanner, classifier); unknown text is returned unchanged."""
         if self.identity or not isinstance(s, str) or not s:
             return s
-        out = self._lookup(s, 0, record=True)
+        out = self._lookup(s, 0)
         return s if out is None else out
 
-    def _lookup(self, s, depth, record=False):
+    def _lookup(self, s, depth):
+        """Exact id, then compound text whose pieces all translate, then template. ``None`` if nothing fits.
+
+        A compound text is only translated when *every* piece is a known message id (or neutral), so host values
+        that merely contain a short German word ("CN=x, ja") are never partly rewritten. Values captured by a
+        template (paths, names, exception text) pass through unchanged, except for templates in ``ARG_IDS``
+        whose argument is itself a message id.
+        """
         if s in self.catalog:
             return self.catalog[s]
         if s in NEUTRAL:
             return s
         if depth > 4:
             return None
+        for sep in SEPARATORS:
+            if sep in s:
+                done = [self._lookup(p, depth + 1) for p in s.split(sep)]
+                if all(d is not None for d in done):
+                    return sep.join(done)
         for msgid, rx in self.templates:
             m = rx.match(s)
             if m:
-                args = []
-                for g in m.groups():
-                    t = self._lookup(g, depth + 1)     # captured values: translate if known, never record
-                    args.append(t if t is not None else g)
+                args = list(m.groups())
+                if msgid in ARG_IDS:
+                    args = [self.catalog.get(g, g) for g in args]
                 return self._fill(self.catalog[msgid], args)
-        for sep in SEPARATORS:
-            if sep in s:
-                pieces = s.split(sep)
-                done = [self._lookup(p, depth + 1, record) for p in pieces]
-                if any(d is not None for d in done):
-                    if record:
-                        self.missing.update(p for d, p in zip(done, pieces) if d is None)
-                    return sep.join(d if d is not None else p for d, p in zip(done, pieces))
         return None
 
     @staticmethod

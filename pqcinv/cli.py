@@ -49,13 +49,17 @@ def system_info(ctx):
 
 
 def _requested_lang(argv):
-    """--lang aus argv lesen, bevor der Parser gebaut wird, damit --help schon in dieser Sprache erscheint."""
-    for i, a in enumerate(argv):
-        if a == "--lang" and i + 1 < len(argv):
-            return argv[i + 1]
-        if a.startswith("--lang="):
-            return a.split("=", 1)[1]
-    return DEFAULT_LANG
+    """--lang aus argv lesen, bevor der Parser gebaut wird, damit --help schon in dieser Sprache erscheint.
+
+    Eigener Mini-Parser mit denselben Regeln wie argparse (Abkuerzungen wie --la, letzter Wert gilt).
+    """
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--lang", default=DEFAULT_LANG)
+    try:
+        lang = pre.parse_known_args(argv)[0].lang
+    except SystemExit:          # z. B. "--lang" ohne Wert: der eigentliche Parser meldet den Fehler
+        return DEFAULT_LANG
+    return lang if lang in LANGS else DEFAULT_LANG
 
 
 def build_parser(t):
@@ -86,8 +90,7 @@ def build_parser(t):
 def main(argv=None):
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
-    lang = _requested_lang(argv)
-    args = build_parser(Translator(lang if lang in LANGS else DEFAULT_LANG)).parse_args(argv)
+    args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
     t = Translator(args.lang)
 
     mods = [m.strip() for m in args.modules.split(",") if m.strip()]

@@ -22,12 +22,16 @@ translations; a test that fails when a new German text reaches the report withou
 and `classify.py`, which 0009 edits right now; (b) stdlib `gettext` with .po/.mo - adds a build step and binary
 artefacts for two languages. *Reversible:* moving to keys later only changes the dict's keys.
 
-### D2: Three lookup levels in `Translator.text()`
-1. exact msgid; 2. templates: msgids with `%s`/`%d` become anchored regexes, captured values are translated
-recursively when they are themselves msgids (else passed through); 3. compound texts split on `"; "` and `" / "`
-(recommendations are built as `REC_NOW + "; " + REC_KEM`). If nothing matches, the original text is returned:
-values such as paths, host names and tool output are never mangled. Templates are compiled once per language and
-tried longest-first so the most specific one wins.
+### D2: Two catalogues and a conservative lookup in `Translator.text()`
+`EN` holds texts that scanners and the classifier produce; `UI` holds the report's and CLI's own fixed texts
+(headings, column names) and is only used by `Translator()` calls in output.py/cli.py, never to match text from a
+host. `text()` tries: 1. exact message id; 2. a compound text (`"; "`, `" / "`, `", "`) only if *every* piece is a
+known id or neutral; 3. templates (`%s`/`%d` become anchored regexes, tried longest-first). Values captured by a
+template (paths, user names, exception text, the visible prefix of a redacted secret) pass through unchanged, except
+for templates in `ARG_IDS` whose argument is itself an id (`OpenPGP-%s`). If nothing matches, the original text is
+returned. Identifiers (certificate CNs, key file names, keystore and binary names) are never translated; only the
+names scanners compose for protocols and configurations are. These rules came out of the review gates: a CN such as
+"CN=x, ja" or a secret prefix "nein..." must not be rewritten.
 
 ### D3: Coverage is enforced by tests, not at runtime
 `tests/unit/test_i18n.py` collects, by AST, every string literal that flows into a user-facing field (`ctx.note`,
@@ -56,6 +60,13 @@ that the line count and the number of table columns per line match - so 0007 can
 
 ### D7: Emojis, algorithm names, standard names and code spans are not translated
 `ML-KEM-1024`, `FIPS 203`, `CNSA 2.0`, `Harvest-now-decrypt-later` (an established English term already) stay.
+
+## Pre-existing issues found during verification (not changed here)
+
+- CBOM not run-to-run deterministic: the primitive of a bare `RSA` algorithm entry depends on set iteration order
+  (`PYTHONHASHSEED`), and the runtime module can see the scanner's own `openssl` child. The CLI test pins the hash
+  seed so it tests language neutrality only. Needs its own bug fix (invariant 3).
+- CBOM text properties stay German (`pqc:recommendation`, `pqc:status_de`), by D4.
 
 ## Risks / Trade-offs
 

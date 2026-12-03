@@ -18,9 +18,10 @@ from pqcinv import classify as classify_mod  # noqa: E402
 from pqcinv import output  # noqa: E402
 from pqcinv.classify import classify  # noqa: E402
 from pqcinv.core import Inventory  # noqa: E402
-from pqcinv.i18n import EN, LANGS, NEUTRAL, SEPARATORS, Translator  # noqa: E402
+from pqcinv.i18n import EN, LANGS, NEUTRAL, SEPARATORS, UI, Translator  # noqa: E402
 
 PKG = os.path.join(ROOT, "pqcinv")
+ALL = dict(UI, **EN)
 
 # Words that only occur in German text of this tool (ASCII transliterations included). Used to prove that an English
 # report contains no German left-overs.
@@ -41,14 +42,12 @@ def test_exact_template_compound_and_fallback():
     t = Translator("en")
     assert t("Wert") == "Value"
     assert t("%d Zertifikate gesamt, davon %d in CA-Stores (Vertrauensanker) und %d sonstige.\n", 3, 2, 1) == \
-        "3 certificates in total, 2 of them in CA stores (trust anchors) and 1 others.\n"
+        "3 certificates in total: 2 in CA stores (trust anchors), 1 other(s).\n"
     # template; the captured value is a path and passes through unchanged
     assert t.text("WireGuard-Konfiguration /etc/wireguard/wg0.conf nicht lesbar (Root noetig)") == \
         "WireGuard configuration /etc/wireguard/wg0.conf not readable (root needed)"
     # template whose captured value is itself a message id
     assert t.text("OpenPGP-Hauptschluessel") == "OpenPGP primary key"
-    assert t.text("HINWEIS: Ohne Root sind nur eigene Prozesse in /proc sichtbar") == \
-        "NOTE: Without root only own processes are visible in /proc"
     # compound recommendation as built by the classifier
     assert t.text(classify("md5")["recommendation"]) == \
         "Replace immediately - already classically insecure; SHA-384/SHA-512 or SHA3-384/512 (CNSA 2.0)"
@@ -63,8 +62,49 @@ def test_unknown_text_falls_back_to_german():
     assert t.text("Ganz neuer Hinweis ohne Uebersetzung") == "Ganz neuer Hinweis ohne Uebersetzung"
     assert t("Eigener Text ohne Uebersetzung") == "Eigener Text ohne Uebersetzung"
     assert "Eigener Text ohne Uebersetzung" in t.missing
-    # a compound text where only one piece is known: the known piece is translated, the other one recorded
-    assert t.text("abgelaufen; Neuigkeit") == "expired; Neuigkeit" and "Neuigkeit" in t.missing
+    # a compound text is translated only when every piece is known
+    assert t.text("abgelaufen; Neuigkeit") == "abgelaufen; Neuigkeit"
+    assert t.text("abgelaufen; RSA < 2048 Bit") == "expired; RSA < 2048 bits"
+    assert t.text("md5crypt: 1 Konto(en), yescrypt: 2 Konto(en)") == "md5crypt: 1 account(s), yescrypt: 2 account(s)"
+
+
+@pytest.mark.parametrize("value", [
+    "CN=x, ja", "CN=nein; quantum-resistent", "keine; veraltet.key", "CN=foo, Standard", "Datei, Pfad"])
+def test_host_values_containing_message_ids_are_not_rewritten(value):
+    assert Translator("en").text(value) == value
+
+
+def test_template_captures_are_host_data():
+    t = Translator("en")
+    assert t.text("Modul keys fehlgeschlagen: [Errno 2] Datei, Pfad") == "Module keys failed: [Errno 2] Datei, Pfad"
+    assert t.text("Benutzer keine") == "user keine"
+    assert t.text("neinSuper...(23 Zeichen)".replace("Super", "")) == "nein...(23 characters)"
+
+
+def test_identifiers_not_translated_in_report_and_csv(tmp_path):
+    ctx = _ctx("en")
+    ctx.inv.add("certificate", "CN=x, ja", path="/srv/ja.pem", subject="CN=x, ja", issuer="CN=x", key_algorithm="RSA-2048",
+                signature_algorithm="sha256WithRSAEncryption", fingerprint_sha256="ff", status="vulnerable",
+                algorithms=["RSA-2048"])
+    ctx.inv.add("private-key", "keine; veraltet.key", path="/srv/keine; veraltet.key", key_algorithm="RSA-2048",
+                status="vulnerable", algorithms=["RSA-2048"])
+    output.prioritize(ctx)
+    p = tmp_path / "f.csv"
+    output.write_csv(ctx, str(p))
+    names = {r[3] for r in csv.reader(p.open(encoding="utf-8"), delimiter=";")}
+    assert {"CN=x, ja", "keine; veraltet.key"} <= names
+    assert "OpenSSL system policy" in names                    # scanner-composed names are translated
+    rep = output.build_report(ctx, "c.json")
+    assert "CN=x, ja" in rep and "CN=x, yes" not in rep
+
+
+def test_csv_priority_cell_empty_without_priority(tmp_path):
+    ctx = _ctx("en")
+    ctx.inv.assets[0]["priority"] = None
+    p = tmp_path / "f.csv"
+    output.write_csv(ctx, str(p))
+    rows = list(csv.reader(p.open(encoding="utf-8"), delimiter=";"))
+    assert [r[0] for r in rows if r[3] == ctx.inv.assets[0]["name"]] == [""]
 
 
 def test_secret_hint_keeps_redaction():
@@ -86,17 +126,18 @@ def test_catalogue_has_no_duplicate_ids():
         if isinstance(node, ast.Dict):
             keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
             assert len(keys) == len(set(keys)), sorted({k for k in keys if keys.count(k) > 1})
+    assert not set(EN) & set(UI), sorted(set(EN) & set(UI))
 
 
 def test_placeholders_match():
-    for k, v in EN.items():
+    for k, v in ALL.items():
         assert re.findall(r"%[sd]", k) == re.findall(r"%[sd]", v), k
 
 
 # ------------------------------------------------------------------------------------------------ coverage
 KW = {"purpose", "role", "details", "detail", "protection", "service", "flags", "rule"}
 # variables whose string values reach the report, per file ("*" = every file)
-VARS = {"*": {"flags", "purpose", "PATH_HINTS", "CRYPTO_LIBS", "RULES"}, "software.py": {"kind"},
+VARS = {"*": {"flags", "purpose", "PATH_HINTS", "CRYPTO_LIBS", "RULES"}, "software.py": {"kind", "_SIGS"},
         "keys.py": {"prot", "role"}, "output.py": {"why"}}
 
 
@@ -136,12 +177,14 @@ def user_facing_literals():
             path = os.path.join(dp, f)
             rel = os.path.relpath(path, ROOT)
             tree = ast.parse(open(path, encoding="utf-8").read())
-            hits = []
+            hits, ui_hits = [], []
             for n in ast.walk(tree):
                 if isinstance(n, ast.Call):
                     name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
-                    if name in ("note", "log", "t", "tr") and n.args and not (name == "t" and f not in ("output.py", "cli.py")):
+                    if name in ("note", "log", "tr") and n.args:
                         hits += _tmpl(n.args[0])
+                    if name == "t" and n.args and f in ("output.py", "cli.py"):
+                        ui_hits += _tmpl(n.args[0])
                     if name == "append" and isinstance(n.func, ast.Attribute):
                         v = n.func.value
                         tgt = getattr(v, "id", None) or (isinstance(v, ast.Subscript) and getattr(v.slice, "value", None))
@@ -166,7 +209,9 @@ def user_facing_literals():
                     wanted = VARS["*"] | VARS.get(f, set())
                     if names & wanted or any(isinstance(x, str) and x.startswith(("WHY_", "ADV_", "REC_"))
                                              for x in names):
-                        if names & {"PATH_HINTS", "CRYPTO_LIBS", "RULES"}:
+                        if "_SIGS" in names:                            # constant labels shown in the report
+                            hits += [k.value for k in n.value.keys]
+                        elif names & {"PATH_HINTS", "CRYPTO_LIBS", "RULES"}:
                             idx = {"PATH_HINTS": (1, 2), "CRYPTO_LIBS": (1,), "RULES": (0,)}[
                                 (names & {"PATH_HINTS", "CRYPTO_LIBS", "RULES"}).pop()]
                             hits += [s for e in n.value.elts for i in idx for s in _tmpl(e.elts[i])]
@@ -176,10 +221,14 @@ def user_facing_literals():
                     hits += [s for r in ast.walk(n) if isinstance(r, ast.Return) for s in _tmpl(r.value)]
             for s in hits:
                 found.setdefault(s, rel)
+            for s in ui_hits:
+                found.setdefault(s, rel + " (own text)")
     # status, basis and priority labels and the report's basis legend
-    for d in (classify_mod.STATUS_DE, classify_mod.BASIS_DE, output.PRIO_DE, output.BASIS_NOTE):
+    for d in (classify_mod.STATUS_DE, classify_mod.BASIS_DE, output.PRIO_DE):
         for v in d.values():
             found.setdefault(v, "label")
+    for v in output.BASIS_NOTE.values():           # rendered with t(BASIS_NOTE[b])
+        found.setdefault(v, "pqcinv/output.py (own text)")
     return found
 
 
@@ -209,8 +258,10 @@ def classifier_texts():
 
 
 def test_every_user_facing_literal_has_an_english_entry():
-    missing = {s: f for s, f in user_facing_literals().items() if s not in EN and s not in NEUTRAL}
-    assert not missing, "German text without English translation (add it to pqcinv/i18n.py EN, or to NEUTRAL if " \
+    # texts from scanners/classifier must be in EN (Translator.text only looks there); own texts may be in UI
+    missing = {s: f for s, f in user_facing_literals().items() if s not in NEUTRAL and
+               s not in (ALL if f.endswith("(own text)") else EN)}
+    assert not missing, "German text without English translation (add it to pqcinv/i18n.py EN/UI, or to NEUTRAL if " \
                         "it is the same in English):\n" + "\n".join("%s: %r" % (f, s) for s, f in sorted(missing.items(), key=lambda kv: kv[1]))
 
 
@@ -239,7 +290,7 @@ def test_no_stale_catalogue_entries():
             known.update(s.split(sep))
     # composed at runtime from two message ids (kerberos details: "enctypes: %s%s" % ("Standard", "..."))
     known |= {"enctypes: Standard", "%s: %d Konto(en)"}
-    stale = sorted(k for k in EN if k not in known)
+    stale = sorted(k for k in ALL if k not in known)
     assert not stale, "catalogue entries that no code produces any more: %r" % stale
 
 
@@ -281,7 +332,7 @@ def _ctx(lang):
             details="%d private Schluessel, %d vertrauenswuerdige Zertifikate" % (0, 3), status="vulnerable",
             algorithms=["RSA-2048"])
     inv.add("binary", "app", path="/usr/bin/app", detail="eigene/statische Krypto-Implementierung (Kandidat)",
-            constants=["AES"], linked=["libxcrypt (Passwort-Hashing)"], status="safe", algorithms=["AES-128"])
+            constants=["AES (T-Tabelle)", "Ed25519 (Kurvenparameter d)"], linked=["libxcrypt (Passwort-Hashing)"], status="safe", algorithms=["AES-128"])
     inv.add("secret", "Passwort-Zuweisung", path="/srv/.env", line=1, rule="Passwort-Zuweisung",
             hint="abcd...(12 Zeichen)", file=f)
     inv.algo("ML-KEM-768", where="/usr/lib/liboqs.so", source="library")
@@ -325,8 +376,15 @@ def test_english_report_has_no_german_left():
               "0 private keys, 3 trusted certificates", "OpenPGP primary key", "abcd...(12 characters)",
               "libxcrypt (password hashing)", "/etc/wireguard/wg0.conf not readable", "Partial scan scan_vpn failed: boom",
               "classically broken algorithms enabled: RC4", "encrypted (type not readable without password)",
-              "Details (German): `docs/pqc-vertrauenslage.md`", "| user anna |"):
+              "Details (German): `docs/pqc-vertrauenslage.md`", "| user anna |", "AES (T-table), Ed25519 (curve parameter d)"):
         assert s in en, s
+
+
+def test_untranslated_note_appears_in_german_in_english_report():
+    ctx = _ctx("en")
+    ctx.notes.append("Ein ganz neuer Hinweis ohne Uebersetzung")
+    rep = output.build_report(ctx, "c.json")
+    assert "- Ein ganz neuer Hinweis ohne Uebersetzung" in rep and "## 10. Methodology" in rep
 
 
 def test_german_report_is_the_source_text():
@@ -359,7 +417,7 @@ def test_csv_values_follow_language_and_columns_do_not(tmp_path):
     en = next(r for r in rows["en"] if r[3] == "weak.key")
     assert de[0] == "P1 kritisch" and en[0] == "P1 critical"
     assert en[1] == "classically broken"
-    assert en[12] == "private key world-readable!; stored unencrypted; RSA < 2048 Bit"
+    assert en[12] == "private key world-readable!; stored unencrypted; RSA < 2048 bits"
     assert en[13] == "private key readable by all users"
     assert en[11] == "sshd (OpenSSH server)" and de[11] == "sshd (OpenSSH-Server)"
 
@@ -393,11 +451,14 @@ def test_cli_english_outputs_and_language_neutral_cbom(tmp_path):
     os.chmod(str(d / "weak.key"), 0o644)
     token = "a1B2c3D4e5" * 4
     (d / ".env").write_text("GITHUB_TOKEN=ghp_" + token + "\n")
+    # fixed hash seed: the CBOM itself is not yet run-to-run deterministic (set order decides e.g. the primitive of a
+    # bare "RSA" entry; pre-existing, reported separately). This test is about language neutrality only.
+    seed = {"PYTHONHASHSEED": "0"}
     common = ["-m", "keys,secrets,configs", "--key-paths", str(d), "--secret-paths", str(d), "--no-probe"]
     outs = {}
     for lang in LANGS:
         out = tmp_path / lang
-        r = _run(["-o", str(out), "--lang", lang] + common)
+        r = _run(["-o", str(out), "--lang", lang] + common, env=seed)
         assert r.returncode == 2, r.stdout + r.stderr
         outs[lang] = (out, r.stdout)
     out, console = outs["en"]
@@ -437,8 +498,9 @@ def test_cli_help_in_english():
     assert "output directory" in r.stdout and "Ausgabeverzeichnis" not in r.stdout
     r = _run(["--help"])
     assert "Ausgabeverzeichnis" in r.stdout
-    r = _run(["--lang=en", "--help"])
-    assert "output directory" in r.stdout
+    for args in (["--lang=en", "--help"], ["--la", "en", "--help"], ["--lang", "de", "--lang", "en", "--help"]):
+        assert "output directory" in _run(args).stdout, args
+    assert "Ausgabeverzeichnis" in _run(["--lang", "en", "--lang", "de", "--help"]).stdout
 
 
 def test_default_language_ignores_locale(tmp_path):

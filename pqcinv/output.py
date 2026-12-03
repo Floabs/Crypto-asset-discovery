@@ -367,7 +367,15 @@ def _st(s, t=None):
 
 
 def prio_label(p, t=None):
-    return (t or Translator()).text(PRIO_DE.get(p, PRIO_DE[0]))
+    return (t or Translator()).text(PRIO_DE.get(p, ""))
+
+
+GENERATED_NAMES = ("protocol", "config")   # asset names the scanners compose; others are host identifiers
+
+
+def asset_name(a, t):
+    """Name for human output: scanner-composed names are translated, certificate CNs and file names never."""
+    return t.text(a["name"]) if a["kind"] in GENERATED_NAMES else a["name"]
 
 
 def build_report(ctx, cbom_name):
@@ -443,7 +451,7 @@ def build_report(ctx, cbom_name):
                                 if parts[0].startswith("Sofort") and len(parts) > 1 else tx(parts[0]))
                 if r not in rec:
                     rec.append(r)
-            sample = ", ".join("`%s`" % _short(a.get("path") or tx(a["name"])) for a in lst[:3]) + \
+            sample = ", ".join("`%s`" % _short(a.get("path") or asset_name(a, t)) for a in lst[:3]) + \
                 (" ... (+%d)" % (len(lst) - 3) if len(lst) > 3 else "")
             rows.append((tx(why), kind, len(lst), sample, " / ".join(rec[:2])))
         L.append(_t(rows, [t("Befund"), t("Art"), t("Anzahl"), t("Beispiele"), t("Empfehlung")]))
@@ -493,7 +501,7 @@ def build_report(ctx, cbom_name):
                "Go-Build-Info. %d ELF-Dateien geprueft. Konstanten sind Indizien, keine Beweise.\n",
                sysi.get("elf_scanned", 0)))
     rows = [(a["name"], "`%s`" % a["path"], a.get("package") or "-", tx(a["detail"]),
-             ", ".join(a.get("constants", []))[:150], ", ".join(a.get("embedded", []))[:80],
+             t.join(a.get("constants", []), ", ")[:150], ", ".join(a.get("embedded", []))[:80],
              t.join(a.get("linked", []), ", "), st(a["status"]))
             for a in sorted(b, key=lambda a: (a.get("priority") or 9, a["path"]))]
     L.append(_t(rows[:300], [t("Binary"), t("Pfad"), t("Paket"), t("Einordnung"), t("Konstanten"), t("eingebettet"),
@@ -506,7 +514,7 @@ def build_report(ctx, cbom_name):
     rows = []
     for a in A("protocol"):
         kex = a.get("kex", [])
-        rows.append((tx(a["name"]), tx(a.get("service")), yes_no(a.get("exposed")),
+        rows.append((asset_name(a, t), tx(a.get("service")), yes_no(a.get("exposed")),
                      ", ".join(kex[:6]) + (" ..." if len(kex) > 6 else ""), st(a.get("kex_status") or "unknown"),
                      ", ".join(a.get("authentication", [])[:4]), st(a["status"]), flags(a)))
     L.append(_t(rows, [t("Dienst/Konfiguration"), t("Programm"), t("erreichbar"),
@@ -515,7 +523,7 @@ def build_report(ctx, cbom_name):
     cfg = A("config") + A("keystore")
     if cfg:
         L.append("")
-        L.append(_t([(tx(a["name"]), a.get("format") or a.get("protocol"), a.get("path"), tx(a.get("details")),
+        L.append(_t([(asset_name(a, t), a.get("format") or a.get("protocol"), a.get("path"), tx(a.get("details")),
                       st(a["status"])) for a in cfg], [t("Objekt"), t("Typ"), t("Pfad"), t("Details"), "Status"]))
 
     # 7 Zertifikate
@@ -648,7 +656,7 @@ def write_csv(ctx, path):
         w.writerow(cols)
         for a in sorted(ctx.inv.assets, key=lambda a: (a.get("priority") or 9, a["kind"])):
             w.writerow([prio_label(a.get("priority", 0), t), t.text(STATUS_DE.get(a.get("status"), a.get("status"))),
-                        a["kind"], t.text(a["name"]), a.get("path") or "", ", ".join(a.get("algorithms", [])),
+                        a["kind"], asset_name(a, t), a.get("path") or "", ", ".join(a.get("algorithms", [])),
                         t.text(a.get("key_algorithm", "")), a.get("key_bits", ""), a.get("signature_algorithm", ""),
                         a.get("not_after", ""), a.get("package", ""), t.join(a.get("used_by", []), ", "),
                         t.join(a.get("flags", [])), t.text(a.get("priority_reason", "")),
