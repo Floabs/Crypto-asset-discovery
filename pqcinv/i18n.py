@@ -20,7 +20,7 @@ DEFAULT_LANG = "de"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
 ARG_IDS = frozenset([
-    "Image entpacken: %d %s nicht angelegt", "OpenPGP-%s", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
+    "Image entpacken: %d %s nicht angelegt", "OpenPGP-%s", "requirepass: %s; ACL-Benutzer: %d; aclfile: %s", "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt", "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt", "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt", "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
 ])
 
 # Texts that are identical in every language (product, standard and algorithm names). Listed so that the coverage
@@ -29,7 +29,7 @@ NEUTRAL = frozenset([
     "", "%d s", "%s %s", "%s (%s)", "%s / %s", "%s TLS", "%s, PBKDF %s, Version %s", "%s: %s", "***", "-",
     "; allow_weak_crypto=true!", "allow_weak_crypto=true!", "?", "`%s` (CycloneDX 1.6)", "AES-256 (CNSA 2.0)", "AES-256 (CNSA 2.0)-GCM",
     "Apache httpd", "apk", "APT", "APT/gpgv", "AWS Access Key", "AWS-LC", "Botan", "CBOM", "certbot -> Webserver",
-    "Crypto++", "DKMS/Kernel", "dm-crypt", "Docker", "Docker-TLS", "Dovecot", "Dovecot IMAP/POP3-TLS",
+    "Crypto++", "DKMS/Kernel", "dm-crypt", "Docker", "Docker-TLS", "Dovecot", "Dovecot TLS (%s)", "Exim", "Exim SMTP-TLS (%s)", "OpenLDAP", "OpenLDAP slapd TLS (%s)", "MongoDB", "MongoDB TLS (%s)", "Authenticators: %s", "password-hash: %s; rootpw: %s", "auth_allow_cleartext = yes", "disable_plaintext_auth = no",
     "enctypes: %s%s", "GitHub Token", "GitLab Token", "gitleaks", "GnuTLS", "Google API Key", "gpg", "GPGME",
     "HMAC-SHA2-256/512", "Host", "IPsec-Material", "IPsec/IKE %s", "Java-Truststore", "jitterentropy (RNG)",
     "JSON Web Token", "JVM", "Kerberos", "Kerberos (krb5.conf)", "SCRAM-SHA-256", "TLS", "Kerberos KDC", "Knot DNS", "BIND", "Unbound", "PostgreSQL", "etcd", "systemd-resolved", "on", "off", " %s", " (%s)", "%s TLS (%s)", "etcd TLS (%s)", "Kernel", "kubelet", "Kubernetes", "Kubernetes-PKI",
@@ -328,7 +328,7 @@ EN = {
     "installiert": "installed",
 
     # ------------------------------------------------------------------ 0009: services.py, configs.py (postfix)
-    "[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, Datenbanken, DNSSEC, Kubernetes": "[configs] Configurations: SSH, TLS services, VPN, LUKS, password hashes, Kerberos, kernel, databases, DNSSEC, Kubernetes",
+    "[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, Datenbanken, DNSSEC, Kubernetes, Mail, LDAP, Redis, MongoDB": "[configs] Configurations: SSH, TLS services, VPN, LUKS, password hashes, Kerberos, kernel, databases, DNSSEC, Kubernetes, mail, LDAP, Redis, MongoDB",
     "leer": "empty",
     "MD5-Passwortverfahren (password_encryption/md5): auf scram-sha-256 migrieren":
         "MD5 password scheme (password_encryption/md5): migrate to scram-sha-256",
@@ -553,6 +553,52 @@ EN = {
         'image cannot be unpacked: %s',
     'Image %s (%s), %s (offline, nicht ausgefuehrt)':
         'Image %s (%s), %s (offline, not run)',
+    # ------------------------------------------------------------ 0011 Dovecot, Exim, OpenLDAP, Redis, MongoDB
+    "Dovecot Authentisierung (%s)": "Dovecot authentication (%s)",
+    "auth_mechanisms: %s; Passwortschema: %s": "auth_mechanisms: %s; password scheme: %s",
+    "Exim SMTP-AUTH (%s)": "Exim SMTP AUTH (%s)",
+    "OpenLDAP Passwortspeicherung (%s)": "OpenLDAP password storage (%s)",
+    "OpenLDAP-Client (%s)": "OpenLDAP client (%s)",
+    "requirepass: %s; ACL-Benutzer: %d; aclfile: %s": "requirepass: %s; ACL users: %d; aclfile: %s",
+    "gesetzt": "set",
+    "MongoDB Authentisierung (%s)": "MongoDB authentication (%s)",
+    "authenticationMechanisms: %s; authorization: %s": "authenticationMechanisms: %s; authorization: %s",
+    "ssl_min_protocol erlaubt TLS 1.0/1.1: %s": "ssl_min_protocol allows TLS 1.0/1.1: %s",
+    "Klartext-Anmeldung (PLAIN/LOGIN) ohne TLS erlaubt (%s)": "cleartext login (PLAIN/LOGIN) allowed without TLS (%s)",
+    "Passwortschema nicht konfiguriert (passdb-Standard, Benutzerdatenbank pruefen)": "password scheme not configured (passdb default, check the user database)",
+    "tls_certificate nicht gesetzt: STARTTLS wird nicht angeboten bzw. schlaegt fehl": "tls_certificate not set: STARTTLS is not offered or fails",
+    "Exim mit GnuTLS: Gruppen und Protokolle ueber die Prioritaetszeichenkette tls_require_ciphers (tls_eccurve wirkt nicht)": "Exim with GnuTLS: groups and protocols come from the tls_require_ciphers priority string (tls_eccurve has no effect)",
+    "TLS 1.0/1.1 ausdruecklich erlaubt (openssl_options / tls_require_ciphers)": "TLS 1.0/1.1 explicitly allowed (openssl_options / tls_require_ciphers)",
+    "kein TLS-Zertifikat (TLSCertificateFile): weder StartTLS noch ldaps": "no TLS certificate (TLSCertificateFile): neither StartTLS nor ldaps",
+    "TLSProtocolMin %s erlaubt %s": "TLSProtocolMin %s allows %s",
+    "security tls=/ssf= nicht gesetzt: Simple Bind ohne TLS auf ldap:// moeglich": "security tls=/ssf= not set: simple bind without TLS possible on ldap://",
+    "rootpw im Klartext in der Konfiguration": "rootpw in cleartext in the configuration",
+    "TLS_PROTOCOL_MIN %s erlaubt %s": "TLS_PROTOCOL_MIN %s allows %s",
+    "URI ldap:// ohne TLS (StartTLS muss die Anwendung anfordern)": "URI ldap:// without TLS (the application has to request StartTLS)",
+    "tls-protocols erlaubt TLS 1.0/1.1: %s": "tls-protocols allows TLS 1.0/1.1: %s",
+    "Passwort im Klartext in der Konfigurationsdatei (requirepass bzw. ACL >passwort)": "password in cleartext in the configuration file (requirepass or ACL >password)",
+    "ACL-Passwoerter als ungesalzenes SHA-256 gespeichert (schneller Hash)": "ACL passwords stored as unsalted SHA-256 (fast hash)",
+    "keine Authentisierung konfiguriert (kein requirepass, keine ACL-Benutzer)": "no authentication configured (no requirepass, no ACL users)",
+    "disabledProtocols: none - TLS 1.0/1.1 wieder erlaubt": "disabledProtocols: none - TLS 1.0/1.1 allowed again",
+    "net.tls.mode %s: unverschluesselte Verbindungen weiterhin erlaubt": "net.tls.mode %s: unencrypted connections still allowed",
+    "authenticationMechanisms nicht gesetzt: Standard SCRAM-SHA-1 und SCRAM-SHA-256": "authenticationMechanisms not set: default SCRAM-SHA-1 and SCRAM-SHA-256",
+    "security.authorization nicht aktiviert: Zugriff ohne Anmeldung": "security.authorization not enabled: access without login",
+    "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung": "security.authorization not enabled and mongod listens on %s: access without login",
+    "allen Schnittstellen": "all interfaces",
+    "Exim: Split-Konfiguration ohne config.autogenerated - Reihenfolge der conf.d-Teile angenommen": "Exim: split configuration without config.autogenerated - conf.d part order assumed",
+    "tls_advertise_hosts leer: STARTTLS wird nicht angeboten": "tls_advertise_hosts empty: STARTTLS is not offered",
+    "TLS nicht konfiguriert, slapd lauscht auf ldap://: Bind-Passwoerter unverschluesselt": "TLS not configured, slapd listens on ldap://: bind passwords unencrypted",
+    "TLS_REQCERT %s: Server-Zertifikat wird nicht geprueft (Man-in-the-Middle)": "TLS_REQCERT %s: server certificate is not verified (man-in-the-middle)",
+    "Klartext-Port %s zusaetzlich zu tls-port %s offen": "cleartext port %s open in addition to tls-port %s",
+    "tls-replication nicht aktiv: Replikation unverschluesselt": "tls-replication not enabled: replication unencrypted",
+    "MongoDB: %s ist keine YAML-Konfiguration (Format vor 2.6) - nicht ausgewertet": "MongoDB: %s is not a YAML configuration (pre-2.6 format) - not evaluated",
+    "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt": "TLS disabled (ssl = no), service listens on %s: mail and logins unencrypted",
+    "ssl = yes ohne Pflicht: Klartextverbindungen (ohne STARTTLS) moeglich": "ssl = yes without requirement: cleartext connections (without STARTTLS) possible",
+    "AUTH %s auch ohne TLS angeboten (keine server_advertise_condition auf $tls_in_cipher)": "AUTH %s also offered without TLS (no server_advertise_condition on $tls_in_cipher)",
+    "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt": "TLS disabled (tls-port 0), service listens on %s: data and passwords unencrypted",
+    "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt": "TLS disabled, mongod listens on %s: data and logins unencrypted",
+    "2.3 (oder Standardwerte)": "2.3 (or defaults)",
+    "Konfigurationsdateien": "configuration files",
 }
 
 # Fixed texts of the report and CLI themselves (headings, column names, sentences). Used only by ``Translator()``
