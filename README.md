@@ -46,7 +46,18 @@ Teils, Pfad, Rechte, Eigentümer, Paket und nutzendes Programm.
 | 🟢 quantum-resistent | | AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS |
 
 Zusätzlich wird je Verfahren der **NIST-PQC-Sicherheitslevel** und die **CNSA-2.0-Konformität** (AES-256, SHA-384+,
-ML-KEM-1024, ML-DSA-87) ausgewiesen.
+ML-KEM-1024, ML-DSA-87, LMS/XMSS) ausgewiesen.
+
+### Mathematische Basis und Gitter-Hinweis (Stand Dezember 2026)
+
+Jedes Verfahren trägt seine **mathematische Basis** (`pqc:math_basis` in der CBOM, Spalte *Basis* im Report,
+`pq_basis` in der CSV): 🔶 gitterbasiert strukturiert (ML-KEM, ML-DSA, FN-DSA, NTRU, Hybride damit),
+🔷 gitterbasiert unstrukturiert (FrodoKEM), 🔷 hashbasiert (SLH-DSA, LMS, XMSS), 🔷 codebasiert (HQC, Classic McEliece).
+Anlass ist ein Ende November 2026 veröffentlichter theoretischer Quantenangriff auf Modul-Gitter: ML-KEM/ML-DSA bleiben
+als quantum-resistent eingestuft und empfohlen, bekommen aber einen Hinweis (`pqc:advisory`); reine Gitterverfahren
+unter der höchsten Stufe landen in P4, langlebige nur gitterbasiert signierte Zertifikate ebenfalls. Hashbasierte
+Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung und Quellen:
+[docs/pqc-vertrauenslage.md](docs/pqc-vertrauenslage.md).
 
 ### Migrationsprioritäten
 
@@ -55,7 +66,7 @@ ML-KEM-1024, ML-DSA-87) ausgewiesen.
 | P1 kritisch | gebrochenes Verfahren in aktiver Nutzung; privater Schlüssel weltlesbar; Schlüsselaustausch ohne PQC an erreichbarem Dienst (*Harvest now, decrypt later*) |
 | P2 hoch | Schlüsselaustausch ohne PQC in Konfiguration; quantum-unsichere Dienst-Schlüssel; Zertifikate mit Gültigkeit über 2030; Binaries mit eingebetteter Public-Key-Krypto; Klartext-Secrets |
 | P3 mittel | PQ-Hybrid-KEX, aber klassische Authentisierung; Benutzer-Schlüssel; Zertifikate < 2030 |
-| P4 niedrig | Vertrauensanker/Keyrings (Migration durch CA/Distribution), Test-/Beispielmaterial aus Paketen, nur CNSA-2.0-Lücken (AES-128, SHA-256) |
+| P4 niedrig | Vertrauensanker/Keyrings (Migration durch CA/Distribution), Test-/Beispielmaterial aus Paketen, nur CNSA-2.0-Lücken (AES-128, SHA-256), reine Gitter-PQC unter höchster Stufe (ML-KEM-512/768, ML-DSA-44/65), langlebige nur gitterbasiert signierte Zertifikate |
 
 ## Ausgabe
 
