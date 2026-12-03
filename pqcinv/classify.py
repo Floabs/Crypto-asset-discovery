@@ -110,6 +110,19 @@ def classify(raw):
         return _r("SCRAM-SHA-256", "kdf", "safe", 1, "", cnsa2=False, family="SCRAM")
     if re.search(r"scram-?sha-?1(?!\d)", s):
         return _r("SCRAM-SHA-1", "kdf", "legacy", 0, "SCRAM-SHA-256", family="SCRAM")
+    # Passwort-Speicherschemata in {SCHEMA}-Schreibweise (OpenLDAP userPassword/olcPasswordHash, Dovecot): ein
+    # einzelner schneller Hash ist fuer Passwoerter ungeeignet (Offline-Raten); Klartext ist gebrochen (0011)
+    m = re.match(r"^\{(cleartext|plain|clear)\}$", s)
+    if m:
+        return _r("{CLEARTEXT}", "kdf", "broken", 0, REC_NOW + "; yescrypt/Argon2id", family="cleartext")
+    m = re.match(r"^\{(s?(?:sha1?|md5))\}$", s)
+    if m:
+        return _r("{%s}" % m.group(1).upper(), "kdf", "broken", 0, REC_NOW + "; yescrypt/Argon2id", family="fasthash")
+    m = re.match(r"^\{(s?sha(?:256|384|512))\}$", s)
+    if m:
+        return _r("{%s}" % m.group(1).upper(), "kdf", "legacy", 0, "yescrypt/Argon2id", family="fasthash")
+    if re.match(r"^\{?blf-?crypt\}?$", s):
+        return _r("bcrypt", "kdf", "safe", 1, "", cnsa2=False, family="bcrypt")
     if re.search(r"mysql-?native-?password", s):
         return _r("MySQL-native-password (SHA-1)", "kdf", "broken", 0,
                   REC_NOW + "; caching_sha2_password (MySQL) bzw. ed25519/parsec (MariaDB)", family="SHA1")

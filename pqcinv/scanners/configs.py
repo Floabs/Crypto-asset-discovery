@@ -261,19 +261,9 @@ def scan_tls_configs(ctx):
         ctx.save_raw("configs/apache.txt", txt)
         _webserver_blocks(ctx, "Apache httpd", txt, r"(?im)^\s*SSLProtocol\s+(.+)$", r"(?im)^\s*SSLCipherSuite\s+(.+)$",
                           r"(?im)^\s*SSLOpenSSLConfCmd\s+(?:Curves|Groups)\s+(.+)$", r"(?im)^\s*SSLCertificateFile\s+(\S+)")
-    # Postfix / Dovecot / HAProxy
+    # Postfix / HAProxy
     scan_postfix(ctx, ctx.fs.root, ctx.live)
-    o = None
-    if ctx.live and ctx.have("doveconf"):
-        o = ctx.run(["doveconf", "-n"], raw="configs/doveconf-n.txt")
-    elif not ctx.live:
-        o = _concat(fs, ["/etc/dovecot/dovecot.conf"] + fs.glob("/etc/dovecot/conf.d/*.conf"))
-    if o:
-        v = dict(re.findall(r"^\s*(ssl\w*)\s*=\s*(.*)$", o, re.M))
-        if v:
-            _proto(ctx, "Dovecot IMAP/POP3-TLS", protocol="tls", path="/etc/dovecot", service="Dovecot",
-                   kex=re.split(r"[:,]", v.get("ssl_curve_list", "")), suites=re.split(r"[:]", v.get("ssl_cipher_list", "")),
-                   extra=v)
+    # Dovecot: appservices.scan_dovecot (0011, mit Includes, Authentisierung und Passwortschema)
     txt = fs.read_text("/etc/haproxy/haproxy.cfg")
     if txt is not None:
         ctx.save_raw("configs/haproxy.cfg", txt)
@@ -554,12 +544,15 @@ def _concat(fs, files):
 
 
 def scan_configs(ctx):
+    from .appservices import scan_appservices
     from .services import scan_services
     ctx.log("[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, "
-            "Datenbanken, DNSSEC, Kubernetes")
+            "Datenbanken, DNSSEC, Kubernetes, Mail, LDAP, Redis, MongoDB")
     services = lambda c: scan_services(c, c.fs.root, c.live)
     services.__name__ = "scan_services"
-    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel, services):
+    appservices = lambda c: scan_appservices(c, c.fs.root, c.live)
+    appservices.__name__ = "scan_appservices"
+    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel, services, appservices):
         try:
             fn(ctx)
         except Exception as ex:   # ein fehlerhafter Teilscan darf den Rest nicht abbrechen

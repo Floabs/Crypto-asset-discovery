@@ -108,6 +108,24 @@ check("etcd secret encryption AES-256-CBC", "AES-256-CBC" in enc.get("algorithms
 kdc = svc_row("Kerberos KDC")
 check("Kerberos KDC RC4 enctype", "arcfour-hmac" in kdc.get("algorithms", ""), str(kdc))
 
+# 0011 fixtures: Dovecot, Exim, OpenLDAP, Redis, MongoDB (findings.csv holds the German status label)
+BROKEN = "klassisch gebrochen"
+SERVICE_SECRETS += ("E2eDovecotDbPw0011", "E2eSlapdRootPw0011", "E2eRedisPw0011", "E2eRedisAclPw0011", "E2eEximAuthPw0011")
+dv = svc_row("Dovecot TLS")
+check("Dovecot hybrid curve list", "MLKEM768" in dv.get("algorithms", ""), str(dv))
+dva = svc_row("Dovecot Authentisierung")
+check("Dovecot CRAM-MD5 + SSHA512 scheme", "MD5" in dva.get("algorithms", "") and "SSHA512" in dva.get("algorithms", ""),
+      str(dva))
+ex = svc_row("Exim SMTP-AUTH")
+check("Exim AUTH PLAIN without TLS condition is broken", ex.get("status") == BROKEN, str(ex))
+ld = svc_row("OpenLDAP Passwortspeicherung")
+check("OpenLDAP default {SSHA} and cleartext rootpw", "{SSHA}" in ld.get("algorithms", "") and
+      "{CLEARTEXT}" in ld.get("algorithms", ""), str(ld))
+rd = svc_row("Redis TLS")
+check("Redis without TLS on 0.0.0.0 is broken", rd.get("status") == BROKEN, str(rd))
+mg = svc_row("MongoDB TLS")
+check("MongoDB without TLS on all interfaces is broken", mg.get("status") == BROKEN, str(mg))
+
 # 0012 STARTTLS: fake mail services from tests/distro/fake_starttls.py (live scan only; an image does not run)
 if not IMAGE:
     sm = svc_row("SMTP-Dienst 127.0.0.1:2525")
