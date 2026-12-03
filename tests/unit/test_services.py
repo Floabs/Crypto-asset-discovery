@@ -154,7 +154,7 @@ def test_mysql_pqc_groups_and_client_password_never_copied(ctx, tmp_path):
     tls = one(ctx, "MySQL TLS")
     assert tls["kex_status"] == "hybrid" and tls["kex"] == ["X25519MLKEM768", "secp256r1"]
     auth = one(ctx, "MySQL Authentisierung")
-    assert auth["algorithms"] == ["caching_sha2_password"] and auth["status"] == "safe"
+    assert auth["algorithms"] == [] and auth["status"] == "unknown" and "caching_sha2_password" in auth["details"]
     assert CLIENT_PW not in all_output(ctx)
 
 
@@ -175,6 +175,14 @@ def test_mysql_tls_disabled_on_network_is_broken(ctx, tmp_path):
     services.scan_mysql(ctx, str(tmp_path), live=False)
     tls = one(ctx, "MySQL TLS")
     assert tls["status"] == "broken" and tls["flags"][0].startswith("TLS deaktiviert")
+
+
+def test_mariadb_unset_plugin_is_hint_not_finding(ctx, tmp_path):
+    w(tmp_path, "etc/mysql/my.cnf", "!includedir /etc/mysql/mariadb.conf.d/\n")
+    w(tmp_path, "etc/mysql/mariadb.conf.d/50-server.cnf", "[mysqld]\nbind-address = 127.0.0.1\n")
+    services.scan_mysql(ctx, str(tmp_path), live=False)
+    auth = one(ctx, "MariaDB Authentisierung")
+    assert auth["status"] == "unknown" and "SHA-1" in auth["flags"][0]
 
 
 def test_mysql_client_only_config_is_ignored(ctx, tmp_path):
@@ -242,11 +250,11 @@ def test_unbound_root_anchor_is_p4_trust_anchor(ctx, tmp_path):
     w(tmp_path, "etc/unbound/unbound.conf", 'server:\n  verbosity: 1\ninclude: "/etc/unbound/unbound.conf.d/*.conf"\n')
     w(tmp_path, "etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf",
       'server:\n    auto-trust-anchor-file: "/var/lib/unbound/root.key"\n')
-    w(tmp_path, "var/lib/unbound/root.key",
+    w(tmp_path, "usr/share/dns/root.key",     # /var/lib/unbound/root.key is created only when unbound starts
       ". 86400 IN DS 20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D\n")
     services.scan_unbound(ctx, str(tmp_path))
     val = one(ctx, "DNSSEC-Validierung (Unbound)")
-    assert val["algorithms"] == ["RSASHA256"] and "aktiv" in val["details"]
+    assert val["algorithms"] == ["RSASHA256"] and "aktiv" in val["details"] and "Vorlage" in val["details"]
     prioritize(ctx)
     assert val["priority"] == 4 and "Vertrauensanker" in val["priority_reason"]
 
@@ -395,7 +403,7 @@ def test_keytab_uses_klist_without_key_bytes(ctx, tmp_path, monkeypatch):
         calls.append(cmd)
         return ("Keytab name: FILE:/etc/krb5.keytab\nKVNO Principal\n---- ----\n"
                 "   2 host/a.example.com@EXAMPLE.COM (aes256-cts-hmac-sha1-96) \n"
-                "   2 host/a.example.com@EXAMPLE.COM (arcfour-hmac) \n")
+                "   2 host/a.example.com@EXAMPLE.COM (DEPRECATED:arcfour-hmac) \n")
     monkeypatch.setattr(ctx, "have", lambda t: t == "klist")
     monkeypatch.setattr(ctx, "run", fake_run)
     services.scan_kerberos(ctx, str(tmp_path), live=True)

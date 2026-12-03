@@ -412,13 +412,16 @@ def scan_mysql(ctx, root="/", live=None):
     plugin = conf.get("default_authentication_plugin", "")
     if not plugin and conf.get("authentication_policy"):
         plugin = conf["authentication_policy"].split(",")[0].strip().strip("*") or ""
-    aflags = []
-    if not plugin:
-        plugin = "mysql_native_password" if mariadb else "caching_sha2_password"
-        aflags.append("nicht konfiguriert: %s-Standard %s angenommen (Verfahren je Benutzer in der Datenbank pruefen)"
-                      % (flavor, plugin))
-    _cfg(ctx, "%s Authentisierung (%s)" % (flavor, main), path=main, protocol="password-auth", service=flavor,
-         details="Standard-Authentisierungsplugin: %s" % plugin, algorithms=[plugin], flags=aflags)
+    if plugin:
+        _cfg(ctx, "%s Authentisierung (%s)" % (flavor, main), path=main, protocol="password-auth", service=flavor,
+             details="Standard-Authentisierungsplugin: %s" % plugin, algorithms=[plugin])
+    else:
+        # nicht konfiguriert: Standard nur als Hinweis, Einstufung erst mit dem Plugin je Benutzer (Datenbank)
+        default = "mysql_native_password (SHA-1)" if mariadb else "caching_sha2_password"
+        _cfg(ctx, "%s Authentisierung (%s)" % (flavor, main), path=main, protocol="password-auth", service=flavor,
+             details="Standard-Authentisierungsplugin nicht konfiguriert (%s-Standard: %s)" % (flavor, default),
+             algorithms=[], flags=["Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s"
+                                   % (": MariaDB-Standard mysql_native_password ist SHA-1-basiert" if mariadb else "")])
 
 
 # --------------------------------------------------------------------------- DNSSEC
@@ -636,7 +639,12 @@ def scan_unbound(ctx, root="/"):
     inline = "\n".join(re.findall(r'(?m)^\s*trust-anchor:\s*"([^"]+)"', text))
     algs, desc = _anchor_algs(inline)
     for af in anchor_files:
-        a2, d2 = _anchor_algs(_read(_j(root, af)) or "")
+        txt = _read(_j(root, af))
+        if txt is None:      # wird erst beim Start aus dns-root-data angelegt
+            txt = _read(_j(root, "usr/share/dns/root.key"))
+            if txt is not None:
+                desc.append("%s fehlt, Vorlage /usr/share/dns/root.key" % af)
+        a2, d2 = _anchor_algs(txt or "")
         algs += a2
         desc += d2
     validator = re.search(r'(?m)^\s*module-config:\s*"?([^"\n]+)', text)
@@ -948,7 +956,8 @@ def scan_kerberos(ctx, root="/", live=None):
         out = ctx.run(["klist", "-k", "-e", kt], raw="configs/services/klist_%s.txt" %
                       re.sub(r"[^A-Za-z0-9._-]+", "_", host.strip("/")))
         counts = {}
-        for enc in re.findall(r"(?m)^\s*\d+\s+(?:\S+\s+\S+\s+)?\S+\s+\(([\w-]+)\)\s*$", out):
+        for enc in re.findall(r"(?m)^\s*\d+\s+(?:\S+\s+\S+\s+)?\S+\s+\(([\w:-]+)\)\s*$", out):
+            enc = enc.split(":")[-1]          # MIT >= 1.21: "(DEPRECATED:arcfour-hmac)"
             counts[enc] = counts.get(enc, 0) + 1
         _cfg(ctx, "Kerberos-Keytab %s" % host, path=host, protocol="kerberos", service="Kerberos",
              details="enctypes: %s" % (", ".join("%s: %d" % kv for kv in sorted(counts.items())) or "keine erkannt"),
