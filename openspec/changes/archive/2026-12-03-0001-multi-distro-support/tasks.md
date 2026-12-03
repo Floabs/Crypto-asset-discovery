@@ -25,9 +25,9 @@
 
 - [x] 4.1 tests/distro: distros.tsv (10 images), run.sh (parallel), in-container.sh (POSIX), check_scan.py (22 assertions), validate_cbom.py (strict CycloneDX 1.6)
 - [x] 4.2 GitHub Actions workflow: unit tests on Python 3.9 and 3.13, one job per distribution, syft/gitleaks download jobs on Debian and Fedora, scan output uploaded as artifacts
-- [ ] 4.3 All distribution jobs green on the pull request
+- [x] 4.3 All distribution jobs green on the pull request (14/14 on 1719aa0, incl. syft/gitleaks download on Debian and Fedora)
 
 ## 5. Docs and roadmap
 
 - [x] 5.1 README: supported distributions and how to run the tests; openspec/project.md platform table
-- [ ] 5.2 Update the ROADMAP.md row for 0001 (status + evidence)
+- [x] 5.2 Update the ROADMAP.md row for 0001 (status + evidence)

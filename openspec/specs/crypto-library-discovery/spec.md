@@ -7,20 +7,30 @@ Identifies the cryptographic libraries installed on the host, the package and ve
 ## Requirements
 
 ### Requirement: Detect system crypto libraries
-The scanner SHALL detect shared crypto libraries known to the dynamic linker (OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos k5crypto, liboqs, Botan, Crypto++, libssh, libxcrypt and similar) and record their file paths.
+The scanner SHALL detect shared crypto libraries known to the dynamic linker (OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos k5crypto, liboqs, Botan, Crypto++, libssh, libxcrypt and similar) and record their file paths; where the dynamic-linker cache is unavailable it SHALL search the standard library directories instead.
 
 #### Scenario: OpenSSL installed
 - GIVEN libcrypto.so.3 is registered with the dynamic linker
 - WHEN the libs module runs
 - THEN the inventory contains the library "OpenSSL libcrypto" with that path
 
+#### Scenario: musl without ldconfig cache
+- GIVEN an Alpine host where ldconfig -p lists nothing
+- WHEN the libs module runs
+- THEN libcrypto.so.3 in /usr/lib is still detected as "OpenSSL libcrypto"
+
 ### Requirement: Attribute libraries to packages and versions
-Each detected library SHALL be attributed to the installed package that owns its file and to that package's version.
+Each detected library SHALL be attributed to the installed package that owns its file and to that package's version, using the host's package database.
 
 #### Scenario: Package lookup
 - GIVEN libssl.so.3 is owned by the installed package libssl3t64 version 3.0.13
 - WHEN the libs module runs
 - THEN the library entry lists package libssl3t64 with version 3.0.13
+
+#### Scenario: RPM lookup
+- GIVEN /usr/lib64/libcrypto.so.3 is owned by the rpm package openssl-libs
+- WHEN the libs module runs
+- THEN the library entry lists package openssl-libs with its version-release
 
 ### Requirement: Enumerate supported algorithms
 For each library the scanner SHALL enumerate supported algorithms using the library's own tooling where available (openssl list, gnutls-cli --list, ssh -Q, gpg --version) and exported dynamic symbols otherwise, and classify every algorithm.
