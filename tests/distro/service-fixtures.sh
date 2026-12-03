@@ -79,6 +79,7 @@ begin authenticators
 plain:
   driver = plaintext
   public_name = PLAIN
+  server_condition = ${if eq{$auth3}{E2eEximAuthPw0011}}
 Y
 cat > "$R"/etc/openldap/slapd.conf <<'Y'
 TLSCertificateFile /etc/openldap/cert.pem

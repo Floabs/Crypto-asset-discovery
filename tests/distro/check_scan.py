@@ -110,7 +110,7 @@ check("Kerberos KDC RC4 enctype", "arcfour-hmac" in kdc.get("algorithms", ""), s
 
 # 0011 fixtures: Dovecot, Exim, OpenLDAP, Redis, MongoDB (findings.csv holds the German status label)
 BROKEN = "klassisch gebrochen"
-SERVICE_SECRETS += ("E2eDovecotDbPw0011", "E2eSlapdRootPw0011", "E2eRedisPw0011", "E2eRedisAclPw0011")
+SERVICE_SECRETS += ("E2eDovecotDbPw0011", "E2eSlapdRootPw0011", "E2eRedisPw0011", "E2eRedisAclPw0011", "E2eEximAuthPw0011")
 dv = svc_row("Dovecot TLS")
 check("Dovecot hybrid curve list", "MLKEM768" in dv.get("algorithms", ""), str(dv))
 dva = svc_row("Dovecot Authentisierung")

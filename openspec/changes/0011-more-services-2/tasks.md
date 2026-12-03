@@ -12,6 +12,7 @@
 - [x] 2.4 Redis/Valkey with include and ACL users; redaction of passwords and ACL hashes
 - [x] 2.5 MongoDB YAML (tls/ssl mode, bind, mechanisms, authorization)
 - [x] 2.6 Unit tests per service incl. secret-leak checks and CBOM schema validation
+- [x] 2.7 Review gate: 12 findings fixed (Exim secrets + client authenticators + list syntax + auth_advertise_hosts, Dovecot ssl=required/quotes/.conf.ext/doveconf redaction, Redis protected-mode + cleartext verdict, MongoDB flow style + sockets, ldap.conf BINDPW) with regression tests
 
 ## 3. Output and distro tests
 
