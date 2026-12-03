@@ -1,0 +1,120 @@
+"""Secrets (API-Token, Passwoerter, Zugangsdaten) - immer redigiert ausgegeben.
+
+Bevorzugt gitleaks (falls installiert), sonst eingebaute Regeln. Ergebnisse enthalten NIE den
+Klartext des Secrets, nur Regel, Datei, Zeile, Rechte und einen gekuerzten Hinweis.
+"""
+import json
+import os
+import re
+
+from ..core import file_meta
+from .software import iter_files, SKIP_DIRS
+
+DEFAULT_SECRET_DIRS = ["/etc", "/home", "/root", "/opt", "/srv", "/var/www", "/usr/local/etc", "/var/lib/jenkins"]
+
+RULES = [
+    ("AWS Access Key", r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
+    ("GitHub Token", r"\b(gh[pousr]_[0-9A-Za-z]{36,})\b"),
+    ("GitLab Token", r"\b(glpat-[0-9A-Za-z_-]{20,})\b"),
+    ("Slack Token", r"\b(xox[baprs]-[0-9A-Za-z-]{10,})\b"),
+    ("Google API Key", r"\b(AIza[0-9A-Za-z_-]{35})\b"),
+    ("Stripe Secret Key", r"\b(sk_live_[0-9A-Za-z]{20,})\b"),
+    ("OpenAI/Anthropic API Key", r"\b(sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,})\b"),
+    ("JSON Web Token", r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"),
+    ("Zugangsdaten in URL", r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s/@]{4,})@[^\s/]+"),
+    ("Passwort-Zuweisung", r"(?i)(?:^|[\s\"'{,])(?:password|passwd|pwd|secret|api[_-]?key|token|client_secret)"
+                           r"[\"']?\s*[:=]\s*[\"']?([^\s\"'#,;]{6,})"),
+    ("WireGuard PrivateKey", r"(?im)^\s*PrivateKey\s*=\s*([A-Za-z0-9+/]{42,44}=)"),
+]
+RULES_C = [(n, re.compile(r)) for n, r in RULES]
+PLACEHOLDER = re.compile(r"(?i)^(\$\{?|%\(|<|\{\{|changeme|password|secret|example|xxx+|\*+|none|null|true|false|"
+                         r"your[_-]|dummy|test)")
+GENERIC_RULES = ("Passwort-Zuweisung", "Zugangsdaten in URL")
+CONFIG_LIKE = re.compile(r"(\.env(\.\w+)?|\.ini|\.cfg|\.conf|\.cnf|\.properties|\.ya?ml|\.toml|\.json|\.netrc|"
+                         r"\.pgpass|\.git-credentials|credentials|\.htpasswd|\.npmrc|\.pypirc|/etc/[^.]+)$", re.I)
+CODE_OR_TEST = re.compile(r"/(tests?|testdata|examples?|samples?|docs?|fixtures|vendor(?:ed)?|third_party|"
+                          r"site-packages|dist-packages|gems|node_modules|lib/ruby|share/doc)/", re.I)
+TEXT_EXT_SKIP = (".so", ".a", ".o", ".pyc", ".png", ".jpg", ".gif", ".gz", ".xz", ".zst", ".zip", ".deb", ".mo",
+                 ".woff", ".woff2", ".ttf", ".pdf", ".iso", ".img", ".jar", ".svg", ".ico", ".sqlite", ".db")
+
+
+def redact(s):
+    return (s[:4] + "..." + "(%d Zeichen)" % len(s)) if len(s) > 8 else "***"
+
+
+def scan_gitleaks(ctx, roots):
+    found = 0
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        rep = os.path.join(ctx.tmp, "gitleaks.json")
+        ctx.run(["gitleaks", "dir", root, "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json",
+                 "--report-path", rep, "--max-target-megabytes", str(max(1, ctx.max_file // 1048576))], timeout=1800)
+        if not os.path.exists(rep):
+            ctx.run(["gitleaks", "detect", "--no-git", "--source", root, "--redact", "--no-banner", "--exit-code", "0",
+                     "--report-format", "json", "--report-path", rep], timeout=1800)
+        try:
+            data = json.load(open(rep))
+        except (OSError, ValueError):
+            continue
+        os.unlink(rep)
+        for d in data:
+            path = d.get("File", "")
+            ctx.inv.add("secret", d.get("RuleID", "secret"), key=("secret", path, d.get("StartLine"), d.get("RuleID")),
+                        path=path, line=d.get("StartLine"), rule=d.get("Description") or d.get("RuleID"),
+                        hint="REDACTED (gitleaks)", tool="gitleaks", file=file_meta(path),
+                        package=ctx.pkg_of(path), status="unknown")
+            found += 1
+    return found
+
+
+def scan_builtin(ctx, roots):
+    found = 0
+    ctx.cmdlog.write("$ python: eingebaute Secret-Regeln (%s) ueber %s\n" % (", ".join(n for n, _ in RULES), " ".join(roots)))
+    for path, st in iter_files(roots, skip=SKIP_DIRS + ("/etc/ssl/certs", "/usr/share")):
+        if st.st_size == 0 or st.st_size > min(ctx.max_file, 1024 * 1024) or path.endswith(TEXT_EXT_SKIP):
+            continue
+        if "/node_modules/" in path or "/site-packages/" in path or "/.cache/" in path or "/.git/objects/" in path:
+            continue
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if b"\0" in data[:2048]:
+            continue
+        txt = data.decode(errors="replace")
+        generic_ok = bool(CONFIG_LIKE.search(path)) and not CODE_OR_TEST.search(path) and "/etc/ssl/" not in path
+        for lineno, line in enumerate(txt.splitlines(), 1):
+            if len(line) > 2000:
+                continue
+            for name, rx in RULES_C:
+                if name in GENERIC_RULES and not generic_ok:
+                    continue
+                m = rx.search(line)
+                if not m:
+                    continue
+                val = m.group(1)
+                if name == "Passwort-Zuweisung" and (PLACEHOLDER.match(val) or val.startswith(("/", "$"))):
+                    continue
+                ctx.inv.add("secret", name, key=("secret", path, lineno, name), path=path, line=lineno, rule=name,
+                            test_material=bool(CODE_OR_TEST.search(path)),
+                            hint=redact(val), tool="pqc-inventory", file=file_meta(path),
+                            package=ctx.pkg_of(path), status="unknown")
+                found += 1
+                break
+    return found
+
+
+def scan_secrets(ctx, roots=None, tool="auto"):
+    ctx.log("[secrets] Secrets (redigiert)")
+    roots = [r for r in (roots or DEFAULT_SECRET_DIRS) if os.path.isdir(r)]
+    if tool in ("auto", "gitleaks") and ctx.have("gitleaks"):
+        n = scan_gitleaks(ctx, roots)
+        ctx.inv.system["secret_tool"] = "gitleaks"
+    else:
+        if tool == "gitleaks":
+            ctx.note("gitleaks nicht installiert - eingebaute Regeln verwendet")
+        n = scan_builtin(ctx, roots)
+        ctx.inv.system["secret_tool"] = "eingebaute Regeln"
+    ctx.log("   %d moegliche Secrets" % n)

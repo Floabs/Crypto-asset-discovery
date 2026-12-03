@@ -1,0 +1,433 @@
+"""Krypto-Bibliotheken, unterstuetzte Verfahren, Binaries (Linkage + eigene Implementierungen)."""
+import mmap
+import os
+import re
+import struct
+
+from ..classify import classify
+
+# soname-Regex -> (Bibliotheksfamilie, Beschreibung)
+CRYPTO_LIBS = [
+    (r"^libcrypto\.so", "OpenSSL libcrypto"), (r"^libssl\.so", "OpenSSL libssl"),
+    (r"^libgnutls(-openssl|-dane)?\.so", "GnuTLS"), (r"^libgcrypt\.so", "Libgcrypt"),
+    (r"^libnettle\.so", "Nettle"), (r"^libhogweed\.so", "Nettle (hogweed, Public-Key)"),
+    (r"^libsodium\.so", "libsodium"), (r"^libmbed(crypto|tls|x509)\.so", "Mbed TLS"),
+    (r"^libwolfssl\.so", "wolfSSL"), (r"^lib(nss3|softokn3|freebl3|freeblpriv3|ssl3)\.so", "Mozilla NSS"),
+    (r"^libk5crypto\.so", "MIT Kerberos (k5crypto)"), (r"^libbotan", "Botan"),
+    (r"^libcrypto\+\+\.so|^libcryptopp\.so", "Crypto++"), (r"^liboqs\.so", "liboqs (Open Quantum Safe)"),
+    (r"^libtomcrypt\.so", "LibTomCrypt"), (r"^libssh\.so", "libssh"), (r"^libssh2\.so", "libssh2"),
+    (r"^libargon2\.so", "libargon2"), (r"^libcrypt\.so", "libxcrypt (Passwort-Hashing)"),
+    (r"^libkcapi\.so", "libkcapi (Kernel Crypto API)"), (r"^libtss2-", "TPM2 TSS"),
+    (r"^libsecp256k1\.so", "libsecp256k1"), (r"^libmcrypt\.so", "libmcrypt"),
+    (r"^libgpgme\.so", "GPGME"), (r"^libb2\.so", "libb2 (BLAKE2)"), (r"^libcryptsetup\.so", "libcryptsetup"),
+    (r"^libp11-kit\.so", "p11-kit (PKCS#11)"), (r"^libbcrypt|^libscrypt\.so", "scrypt/bcrypt"),
+    (r"^libjitterentropy\.so", "jitterentropy (RNG)"), (r"^libaws-lc|^libcrypto-aws", "AWS-LC"),
+]
+CRYPTO_LIB_RE = [(re.compile(r), n) for r, n in CRYPTO_LIBS]
+
+# Byte-Signaturen bekannter Konstanten (Indikatoren fuer eingebaute Krypto-Implementierungen)
+def _w32(*ws, be=False):
+    return b"".join(struct.pack(">I" if be else "<I", w) for w in ws)
+
+
+def _w64(*ws, be=False):
+    return b"".join(struct.pack(">Q" if be else "<Q", w) for w in ws)
+
+
+_SIGS = {
+    "AES (S-Box)": ("AES", [bytes.fromhex("637c777bf26b6fc53001672bfed7ab76")]),
+    "AES (inverse S-Box)": ("AES", [bytes.fromhex("52096ad53036a538bf40a39e81f3d7fb")]),
+    "AES (T-Tabelle)": ("AES", [_w32(0xc66363a5, 0xf87c7c84), _w32(0xc66363a5, 0xf87c7c84, be=True)]),
+    "SHA-256 (K)": ("SHA-256", [_w32(0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5),
+                               _w32(0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, be=True)]),
+    "SHA-512 (K)": ("SHA-512", [_w64(0x428a2f98d728ae22, 0x7137449123ef65cd),
+                               _w64(0x428a2f98d728ae22, 0x7137449123ef65cd, be=True)]),
+    "SHA-1 (IV)": ("SHA-1", [_w32(0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0),
+                            _w32(0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0, be=True)]),
+    "MD5 (T-Tabelle)": ("MD5", [_w32(0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee),
+                               _w32(0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, be=True)]),
+    "ChaCha20/Salsa20 (sigma)": ("ChaCha20", [b"expand 32-byte k"]),
+    "Blowfish (P-Array)": ("Blowfish", [_w32(0x243f6a88, 0x85a308d3, 0x13198a2e, 0x03707344),
+                                        _w32(0x243f6a88, 0x85a308d3, 0x13198a2e, 0x03707344, be=True)]),
+    "DES (S-Box 1)": ("DES", [bytes.fromhex("0e040d01020f0b08030a060c05090007")]),
+    "Keccak/SHA-3 (Rundenkonstanten)": ("Keccak", [_w64(0x1, 0x8082, 0x800000000000808a)]),
+    "Ed25519 (Kurvenparameter d)": ("Ed25519", [bytes.fromhex(
+        "a3785913ca4deb75abd841414d0a700098e879777940c78c73fe6f2bee6c0352")]),
+    "NIST P-256 (Parameter b)": ("prime256v1", [
+        bytes.fromhex("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"),
+        bytes.fromhex("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b")[::-1]]),
+    "RSA PKCS#1 v1.5 (DigestInfo SHA-256)": ("RSA signature", [
+        bytes.fromhex("3031300d060960864801650304020105000420")]),
+    "Camellia (Sigma)": ("Camellia", [bytes.fromhex("a09e667f3bcc908b"), bytes.fromhex("8b90cc3b7f669ea0")]),
+    "SM4 (S-Box)": ("SM4", [bytes.fromhex("d690e9fecce13db716b614c228fb2c05")]),
+    "ML-KEM/Kyber (zetas)": ("ML-KEM", [bytes.fromhex("ecfb0afd99fe13fa"), bytes.fromhex("ed080b0a9a0b1407")]),
+    "ML-DSA/Dilithium (zetas)": ("ML-DSA", [bytes.fromhex("00000000f764000002" "31d8ff0355f9ff")]),
+}
+_SIG_LIST = [(label, alg, pat) for label, (alg, pats) in _SIGS.items() for pat in pats]
+
+EMBED_RE = re.compile(
+    rb"(OpenSSL \d\.\d+\.\d+[a-z]?(?:-fips)?(?= )|BoringSSL|LibreSSL \d\.\d+\.\d+|mbed TLS \d\.\d+\.\d+|"
+    rb"wolfSSL(?: v?\d\.\d+\.\d+)?|GnuTLS \d\.\d+\.\d+|NSS \d\.\d+(?:\.\d+)? |liboqs \d\.\d+|"
+    rb"Go buildinf:|rustls|ring::(?:aead|agreement|signature|digest)|aws-lc|libsodium)")
+GO_PKGS = re.compile(rb"crypto/(?:internal/fips140/)?(rsa|ecdsa|ed25519|ecdh|mlkem|tls|sha1|md5|des|rc4|aes|"
+                     rb"sha256|sha512|sha3|hmac|dsa|elliptic)\.")
+GO_MAP = {"rsa": "RSA", "ecdsa": "ECDSA", "ed25519": "Ed25519", "ecdh": "ECDH", "mlkem": "ML-KEM-768",
+          "sha1": "SHA-1", "md5": "MD5", "des": "3DES", "rc4": "RC4", "aes": "AES", "sha256": "SHA-256",
+          "sha512": "SHA-512", "sha3": "SHA3", "hmac": "HMAC-SHA256", "dsa": "DSA", "elliptic": "ECDSA"}
+
+SYM_ALGO_RE = re.compile(
+    r"(?i)(?<![a-z])(aes(?:128|192|256)?|chacha20|poly1305|rsa|dsa|ecdsa|ecdh|ed25519|ed448|x25519|x448|"
+    r"curve25519|curve448|sha1|sha224|sha256|sha384|sha512|sha3|keccak|md5|md4|des3?|rc4|arcfour|"
+    r"blowfish|camellia|gost|mlkem|ml_kem|kyber|dilithium|mldsa|ml_dsa|slhdsa|slh_dsa|sphincs|"
+    r"ffdhe|dh|salsa20|argon2|scrypt|pbkdf2|hkdf|blake2[bs]?|sm2|sm3|sm4|xmss|lms|siphash)(?![a-z])")
+SYM_MAP = {"curve25519": "X25519", "curve448": "X448", "ml_kem": "ML-KEM", "mlkem": "ML-KEM", "kyber": "ML-KEM",
+           "dilithium": "ML-DSA", "mldsa": "ML-DSA", "ml_dsa": "ML-DSA", "slhdsa": "SLH-DSA",
+           "slh_dsa": "SLH-DSA", "sphincs": "SLH-DSA", "des": "DES", "des3": "3DES", "keccak": "Keccak",
+           "sha3": "Keccak", "dh": "DH", "ffdhe": "DH", "rsa": "RSA", "siphash": None}
+
+DEFAULT_BIN_DIRS = ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/libexec", "/usr/local", "/opt",
+                    "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/snap", "/srv", "/home", "/root"]
+SKIP_DIRS = ("/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp", "/usr/lib/debug", "/usr/share/doc",
+             "/usr/lib/modules", "/lib/modules", "/var/lib/docker/overlay2", "/snap/core")
+
+
+# --------------------------------------------------------------------- ELF parser
+def elf_needed(f, data):
+    """DT_NEEDED-Eintraege einer ELF-Datei (minimaler Parser, nur lesend)."""
+    try:
+        if data[:4] != b"\x7fELF":
+            return None
+        is64 = data[4] == 2
+        end = "<" if data[5] == 1 else ">"
+        if is64:
+            phoff, = struct.unpack_from(end + "Q", data, 0x20)
+            phentsize, phnum = struct.unpack_from(end + "HH", data, 0x36)
+        else:
+            phoff, = struct.unpack_from(end + "I", data, 0x1C)
+            phentsize, phnum = struct.unpack_from(end + "HH", data, 0x2A)
+        loads, dyn = [], None
+        for i in range(phnum):
+            o = phoff + i * phentsize
+            if is64:
+                p_type, _, p_off, p_vaddr, _, p_filesz = struct.unpack_from(end + "IIQQQQ", data, o)
+            else:
+                p_type, p_off, p_vaddr, _, p_filesz = struct.unpack_from(end + "IIIII", data, o)
+            if p_type == 1:
+                loads.append((p_vaddr, p_off, p_filesz))
+            elif p_type == 2:
+                dyn = (p_off, p_filesz)
+        if not dyn:
+            return []          # statisch gelinkt
+        ent = 16 if is64 else 8
+        fmt = end + ("qQ" if is64 else "iI")
+        needed, strtab = [], None
+        for o in range(dyn[0], dyn[0] + dyn[1], ent):
+            tag, val = struct.unpack_from(fmt, data, o)
+            if tag == 0:
+                break
+            if tag == 1:
+                needed.append(val)
+            elif tag == 5:
+                strtab = val
+        if strtab is None:
+            return []
+        stroff = next((off + strtab - va for va, off, sz in loads if va <= strtab < va + sz), None)
+        if stroff is None:
+            return []
+        res = []
+        for n in needed:
+            e = data.find(b"\0", stroff + n)
+            res.append(data[stroff + n:e].decode(errors="replace"))
+        return res
+    except (struct.error, IndexError, ValueError):
+        return []
+
+
+def lib_family(soname):
+    for rx, n in CRYPTO_LIB_RE:
+        if rx.search(soname):
+            return n
+    return None
+
+
+def iter_files(roots, skip=SKIP_DIRS):
+    seen = set()
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dp, dns, fns in os.walk(root, followlinks=False):
+            if dp.startswith(skip):
+                dns[:] = []
+                continue
+            dns[:] = [d for d in dns if not os.path.join(dp, d).startswith(skip)]
+            for fn in fns:
+                p = os.path.join(dp, fn)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if not os.path.isfile(p) or os.path.islink(p):
+                    continue
+                k = (st.st_dev, st.st_ino)
+                if k in seen:
+                    continue
+                seen.add(k)
+                yield p, st
+
+
+# ---------------------------------------------------------------- Bibliotheken
+def scan_libraries(ctx):
+    ctx.log("[libs] Krypto-Bibliotheken und unterstuetzte Verfahren")
+    inv = ctx.inv
+    out = ctx.run(["ldconfig", "-p"], raw="libs/ldconfig.txt")
+    for line in out.splitlines():
+        m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", line)
+        if not m:
+            continue
+        soname, arch, path = m.groups()
+        fam = lib_family(soname)
+        if fam:
+            inv.lib(fam, paths={path}, packages={ctx.pkg_of(path)} - {""}, sonames={soname})
+    # Paketversionen
+    pk = ctx.run(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${Status}\n"], raw="libs/dpkg-all.tsv")
+    versions = {}
+    for line in pk.splitlines():
+        p = line.split("\t")
+        if len(p) >= 3 and "installed" in p[2]:
+            versions[p[0].split(":")[0]] = p[1]
+    ctx.pkg_versions = versions
+    for name, d in inv.libraries.items():
+        d["versions"] = {p: versions.get(p, "") for p in d.get("packages", set())}
+
+    # Verfahren pro Bibliothek: Werkzeug-Abfragen + exportierte Symbole
+    if ctx.have("openssl"):
+        ver = ctx.run(["openssl", "version", "-a"], raw="libs/openssl-version.txt")
+        ctx.inv.system["openssl_version"] = ver.splitlines()[0] if ver else ""
+        algs = set()
+        for what in ("-digest-algorithms", "-cipher-algorithms", "-public-key-algorithms",
+                     "-kem-algorithms", "-signature-algorithms", "-key-exchange-algorithms",
+                     "-providers", "-key-managers"):
+            o = ctx.run(["openssl", "list", what], raw="libs/openssl-list%s.txt" % what)
+            for line in o.splitlines():
+                for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9_\-./]+", line):
+                    if classify(tok):
+                        algs.add(tok)
+        groups = ctx.run(["openssl", "list", "-tls-groups"], raw="libs/openssl-tls-groups.txt") \
+            if "3." in ctx.inv.system["openssl_version"] else ""
+        for g in re.split(r"[:\s]+", groups):
+            if g and classify(g):
+                algs.add(g)
+        ciphers = ctx.run(["openssl", "ciphers", "-v", "ALL:COMPLEMENTOFALL"], raw="libs/openssl-ciphers.txt")
+        ctx.inv.system["openssl_ciphersuites"] = [l.split()[0] for l in ciphers.splitlines() if l.strip()]
+        for a in algs:
+            inv.algo(a, where="OpenSSL (openssl list)", source="library")
+        inv.lib("OpenSSL libcrypto", algorithms=algs, probe="openssl list")
+        ctx.inv.system["openssl_pqc"] = any(classify(a)["status"] in ("safe", "hybrid") and
+                                            classify(a)["family"] in ("ML-KEM", "ML-DSA", "SLH-DSA", "Hybrid-KEM")
+                                            for a in algs)
+    if ctx.have("gnutls-cli"):
+        o = ctx.run(["gnutls-cli", "--list"], raw="libs/gnutls-cli-list.txt")
+        algs = set()
+        for line in o.splitlines():
+            if re.match(r"(Ciphers|MACs|Key Exchange Algorithms|Groups|PK-signatures|Public Key Systems):", line):
+                for tok in re.split(r",\s*", line.split(":", 1)[1]):
+                    tok = tok.strip()
+                    if tok and classify(tok):
+                        algs.add(tok)
+        for a in algs:
+            inv.algo(a, where="GnuTLS (gnutls-cli --list)", source="library")
+        inv.lib("GnuTLS", algorithms=algs, probe="gnutls-cli --list")
+    if ctx.have("ssh"):
+        algs = set()
+        for q in ("kex", "key", "cipher", "mac", "sig"):
+            o = ctx.run(["ssh", "-Q", q], raw="libs/ssh-Q-%s.txt" % q)
+            algs.update(x.strip() for x in o.splitlines() if x.strip() and classify(x.strip()))
+        ctx.inv.system["openssh_supported"] = sorted(algs)
+        ctx.inv.system["openssh_version"] = ctx.run(["ssh", "-V"], raw="libs/ssh-V.txt").strip()
+        for a in algs:
+            inv.algo(a, where="OpenSSH (ssh -Q)", source="library")
+    if ctx.have("gpg"):
+        o = ctx.run(["gpg", "--version"], raw="libs/gpg-version.txt")
+        algs = set()
+        for line in o.splitlines():
+            m = re.match(r"(Pubkey|Cipher|Hash|Compression):\s*(.*)", line)
+            if m and m.group(1) != "Compression":
+                algs.update(t.strip() for t in m.group(2).split(",") if classify(t.strip()))
+        for a in algs:
+            inv.algo(a, where="GnuPG/Libgcrypt (gpg --version)", source="library")
+        inv.lib("Libgcrypt", algorithms=algs, probe="gpg --version")
+
+    # Symboltabellen jeder Krypto-Bibliothek -> unterstuetzte Primitive
+    if ctx.have("readelf"):
+        for name, d in inv.libraries.items():
+            found = set()
+            for path in list(d["paths"])[:3]:
+                o = ctx.run(["readelf", "--dyn-syms", "-W", path], record=True, timeout=60)
+                for line in o.splitlines():
+                    parts = line.split()
+                    if len(parts) < 8 or parts[6] == "UND":
+                        continue
+                    for m in SYM_ALGO_RE.finditer(parts[7].replace("_", " ")):
+                        tok = m.group(1).lower()
+                        tok = SYM_MAP.get(tok, tok)
+                        if tok and classify(tok):
+                            found.add(classify(tok)["name"])
+            d["symbol_algorithms"] = found
+            for a in found:
+                inv.algo(a, where="%s (exportierte Symbole)" % name, source="library")
+    ctx.save_raw("libs/crypto-libraries.txt", "\n".join(
+        "%s\t%s\t%s" % (n, ",".join(sorted(d["paths"])), ",".join("%s=%s" % kv for kv in d.get("versions", {}).items()))
+        for n, d in sorted(inv.libraries.items())))
+
+    # Sprach-Oekosysteme (Python/Java/Node/Go-Module), ohne syft: Dateisystem-Heuristik
+    scan_language_libs(ctx)
+
+
+LANG_LIBS = [
+    (r"/(cryptography)-([\d.]+)\.dist-info$", "Python cryptography (pyca)"),
+    (r"/(pycryptodomex?)-([\d.]+)\.dist-info$", "PyCryptodome"),
+    (r"/(pycrypto)-([\d.]+)[.-].*info$", "PyCrypto (veraltet!)"),
+    (r"/(PyNaCl)-([\d.]+)\.dist-info$", "PyNaCl (libsodium)"),
+    (r"/(pyOpenSSL)-([\d.]+)\.dist-info$", "pyOpenSSL"),
+    (r"/(paramiko)-([\d.]+)\.dist-info$", "Paramiko (SSH)"),
+    (r"/(oqs|liboqs[-_]python)-([\d.]+)\.dist-info$", "liboqs-python"),
+    (r"/(bcprov[\w-]*?)-([\d.]+)\.jar$", "Bouncy Castle (Java)"),
+    (r"/(bcpkix[\w-]*?)-([\d.]+)\.jar$", "Bouncy Castle PKIX (Java)"),
+    (r"/node_modules/(node-forge|crypto-js|jsrsasign|tweetnacl|elliptic|@noble/[\w-]+)/package\.json$", "JS-Kryptobibliothek"),
+]
+
+
+def scan_language_libs(ctx):
+    roots = [r for r in ("/usr/lib/python3", "/usr/local/lib", "/usr/lib/python3/dist-packages", "/opt",
+                         "/usr/share/java", "/home", "/root", "/srv", "/var/www", "/usr/lib/node_modules")
+             if os.path.isdir(r)]
+    rxs = [(re.compile(r), n) for r, n in LANG_LIBS]
+    hits = []
+    for root in roots:
+        for dp, dns, fns in os.walk(root):
+            if dp.count("/") > 12 or dp.startswith(SKIP_DIRS):
+                dns[:] = []
+                continue
+            for n in dns + fns:
+                p = os.path.join(dp, n)
+                for rx, fam in rxs:
+                    m = rx.search(p)
+                    if m:
+                        ver = m.group(2) if m.lastindex and m.lastindex >= 2 else ""
+                        hits.append((fam, m.group(1), ver, p))
+    seen = set()
+    for fam, name, ver, p in hits:
+        if (fam, p) in seen:
+            continue
+        seen.add((fam, p))
+        ctx.inv.lib(fam, paths={p}, versions={name: ver}, ecosystem="language")
+    ctx.save_raw("libs/language-crypto-libs.tsv", "\n".join("\t".join(h) for h in hits))
+
+
+# ------------------------------------------------------------------- Binaries
+def scan_binaries(ctx, dirs=None, deep=True):
+    ctx.log("[binaries] Binaries: Linkage an Krypto-Bibliotheken und eingebettete Krypto (Konstanten-Suche)")
+    inv = ctx.inv
+    dirs = dirs or DEFAULT_BIN_DIRS
+    known_lib_paths = {os.path.realpath(p) for d in inv.libraries.values() for p in d["paths"]}
+    rows, n_elf = [], 0
+    ctx.cmdlog.write("$ python: ELF-Dateien unter %s; DT_NEEDED parsen; Byte-Signaturen (AES-S-Box, SHA-K, "
+                     "Ed25519-d, P-256-b, ML-KEM-zetas ...) + eingebettete Versionsstrings suchen\n" % " ".join(dirs))
+    for path, st in iter_files(dirs):
+        if st.st_size < 64 or st.st_size > 512 * 1024 * 1024:
+            continue
+        try:
+            with open(path, "rb") as f:
+                if f.read(4) != b"\x7fELF":
+                    continue
+                mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        except (OSError, ValueError):
+            continue
+        n_elf += 1
+        try:
+            needed = elf_needed(f, mm) or []
+            crypto_needed = sorted({lib_family(n) for n in needed if lib_family(n)})
+            pkg = None
+            for fam in crypto_needed:
+                d = inv.libraries.get(fam) or inv.lib(fam)
+                pkg = pkg if pkg is not None else ctx.pkg_of(path)
+                d["users"].add(path)
+            is_crypto_lib = os.path.realpath(path) in known_lib_paths or lib_family(os.path.basename(path))
+            consts, embedded, go_algs = set(), set(), set()
+            if deep and not is_crypto_lib:
+                for label, alg, pat in _SIG_LIST:      # mmap.find (memmem) ist ~50x schneller als Regex
+                    if mm.find(pat) != -1:
+                        consts.add((label, alg))
+                for m in EMBED_RE.finditer(mm):
+                    embedded.add(m.group(1).decode(errors="replace").strip())
+                if "Go buildinf:" in embedded:
+                    go_algs = {GO_MAP[x.decode()] for x in set(GO_PKGS.findall(mm)) if x.decode() in GO_MAP}
+        finally:
+            mm.close()
+        if crypto_needed:
+            rows.append((path, ",".join(crypto_needed)))
+        if consts or (embedded - {"Go buildinf:"} and crypto_needed == []) or go_algs or (
+                embedded - {"Go buildinf:"} and any(e.split()[0] not in " ".join(crypto_needed) for e in embedded)):
+            pkg = ctx.pkg_of(path)
+            algs = sorted({a for _, a in consts} | go_algs)
+            lang = "Go" if "Go buildinf:" in embedded else ("Rust" if any(e.startswith(("rustls", "ring::")) for e in embedded) else "")
+            linked_words = {w.split()[0].lower() for w in crypto_needed} | {"mozilla"}
+            emb = sorted(e for e in embedded if e != "Go buildinf:" and not (
+                e.split()[0].lower().replace("nss", "mozilla") in linked_words))
+            if lang == "Go":
+                kind = "Go-Binary (statisch gelinkte Go-Kryptographie)"
+            elif emb and not crypto_needed:
+                kind = "statisch eingebettete Krypto-Bibliothek"
+            elif consts and not crypto_needed:
+                kind = "eigene/statische Krypto-Implementierung (Kandidat)"
+            else:
+                kind = "Krypto-Konstanten trotz dynamischer Krypto-Bibliothek (Teil-Implementierung)"
+            inv.add("binary", os.path.basename(path), path=path, package=pkg, detail=kind,
+                    linked=crypto_needed, embedded=emb, constants=sorted(l for l, _ in consts),
+                    algorithms=algs, language=lang)
+    ctx.inv.system["elf_scanned"] = n_elf
+    ctx.save_raw("binaries/linked-crypto.tsv", "path\tcrypto_libs\n" + "\n".join("\t".join(r) for r in rows))
+    ctx.log("   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto"
+            % (n_elf, len(rows), sum(1 for a in inv.assets if a["kind"] == "binary")))
+
+
+# -------------------------------------------------------- optional: syft-SBOM
+SYFT_CRYPTO = re.compile(r"(?i)^(openssl|libssl|libcrypto|gnutls|libgcrypt|nettle|libsodium|mbedtls|wolfssl|nss|"
+                         r"boringssl|botan|cryptopp|liboqs|oqs|cryptography|pycryptodome|pycryptodomex|pynacl|pyopenssl|"
+                         r"paramiko|bcprov|bcpkix|bc-fips|bouncycastle|node-forge|crypto-js|jsrsasign|tweetnacl|"
+                         r"golang\.org/x/crypto|github\.com/cloudflare/circl|ring|rustls|aws-lc|openssh|libssh2?)\b")
+
+
+def scan_syft(ctx):
+    """Falls syft installiert ist: SBOM des Dateisystems erzeugen und Krypto-Pakete aller Oekosysteme uebernehmen."""
+    if not ctx.have("syft"):
+        ctx.note("syft nicht installiert - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst "
+                 "(install.sh installiert syft)")
+        return
+    ctx.log("[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete")
+    path = os.path.join(ctx.raw, "sbom", "syft.cdx.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ctx.run(["syft", "scan", "dir:/", "-q", "-o", "cyclonedx-json=" + path,
+             "--exclude", "/proc/**", "--exclude", "/sys/**", "--exclude", "/dev/**", "--exclude", "/run/**",
+             "--exclude", "/tmp/**", "--exclude", ctx.out + "/**"], timeout=3600,
+            env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})
+    import json
+    try:
+        bom = json.load(open(path))
+    except (OSError, ValueError):
+        ctx.note("syft lieferte keine SBOM")
+        return
+    n = 0
+    for c in bom.get("components", []):
+        name = c.get("name", "")
+        if not SYFT_CRYPTO.search(name.split("/")[-1] if "/" in name and not name.startswith("golang") else name):
+            continue
+        purl = c.get("purl", "")
+        eco = purl.split("/")[0].replace("pkg:", "") if purl else "?"
+        if eco == "deb":
+            continue      # Debian-Pakete deckt scan_libraries bereits ab
+        locs = {p.get("value") for p in c.get("properties", []) if p.get("name", "").endswith("location:0:path")}
+        ctx.inv.lib("%s (%s)" % (name, eco), paths=locs or {purl}, versions={name: c.get("version", "")},
+                    ecosystem="language", purl=purl)
+        n += 1
+    ctx.log("   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)" % n)

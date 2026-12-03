@@ -1,0 +1,109 @@
+# pqc-inventory
+
+Deterministisches Open-Source-Werkzeug (Python-Standardbibliothek + Bash, **keine KI zur Laufzeit**), das auf
+Debian-basierten Linux-Hosts (Debian, Ubuntu, Parrot OS, Kali …) ein strukturiertes **Krypto-Inventar** erstellt,
+jede Fundstelle hinsichtlich **Quantensicherheit** einstuft und das Ergebnis als **CycloneDX-1.6-CBOM** sowie als
+lesbaren **Markdown-Report mit Migrationsprioritäten** ausgibt.
+
+Motivation: Für die Post-Quanten-Migration (NSA CNSA 2.0, EU-PQC-Fahrplan, BSI TR-02102) ist ein Krypto-Inventar
+der erste Pflichtschritt. Der Scan ist **read-only** und eignet sich damit auch für Produktivsysteme.
+
+## Schnellstart
+
+```bash
+git clone https://github.com/Floabs/Crypto-asset-discovery.git && cd Crypto-asset-discovery
+sudo ./install.sh --run            # Abhängigkeiten installieren und sofort scannen
+# oder getrennt:
+sudo ./install.sh
+sudo pqc-inventory -o /root/cbom-$(hostname)
+```
+
+Ohne Installation (nur Python 3.8+ und Standardwerkzeuge): `sudo python3 -m pqcinv -o ausgabe/`
+
+## Was wird erfasst?
+
+| Bereich | Inhalt | Methode / Werkzeuge |
+|---|---|---|
+| Bibliotheken | OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos, liboqs, Botan …; Python-/Java-/JS-Kryptopakete; Kernel-Crypto-API | `ldconfig -p`, dpkg, `openssl list`, `gnutls-cli --list`, `ssh -Q`, `gpg --version`, exportierte Symbole (`readelf --dyn-syms`), `/proc/crypto`, optional **syft**-SBOM |
+| Binaries | Linkage jeder ELF-Datei an Krypto-Bibliotheken; **eigene/statisch eingebettete Krypto** | eigener ELF-Parser (DT_NEEDED); Byte-Signaturen (AES-S-Box/T-Tabellen, SHA-1/-256/-512, MD5, Keccak, ChaCha20, DES, Blowfish, Camellia, SM4, Ed25519-d, P-256-b, PKCS#1-DigestInfo, **ML-KEM-/ML-DSA-zetas**); eingebettete Versionsstrings (OpenSSL, BoringSSL, mbed TLS …); Go-Build-Info + `crypto/*`-Pakete |
+| Schlüssel & Zertifikate | X.509 (PEM/DER), private/öffentliche Schlüssel, OpenSSH-Schlüssel, authorized_keys, known_hosts, CSR, DH-Parameter, PKCS#12, Java-Keystores, OpenPGP-Keyrings (inkl. GnuPG-Secret-Keys), Kerberos-Keytabs | `openssl x509/pkey/pkcs12`, `ssh-keygen -l`, eigener openssh-key-v1-Parser, `gpg --show-keys` (auf Kopie), `keytool`, `klist` |
+| Zuordnung zu Programmen | welcher Dienst nutzt welchen Schlüssel/welches Zertifikat | Index aller Pfadverweise in `/etc` (nginx, Apache, Postfix, sshd, systemd-Units …), dpkg-Paket, Pfadheuristik, Benutzer |
+| Konfigurationen | sshd/ssh (effektiv via `sshd -T`/`ssh -G`), OpenSSL-Systemrichtlinie, nginx, Apache, Postfix, Dovecot, HAProxy, OpenVPN, WireGuard (inkl. PSK), strongSwan, LUKS, Passwort-Hashes (`/etc/shadow`, nur Zählung), Kerberos, Samba, Kernel-Modulsignatur | |
+| Laufzeit | lauschende Dienste → **echter TLS-/SSH-Handshake gegen 127.0.0.1** (ausgehandelte Gruppe, Suite, Zertifikat, PQ-Hybrid-Test); Prozesse mit geladenen Krypto-Bibliotheken, inkl. Prozesse mit **veralteter (gelöschter) Bibliotheksversion** | `ss -tlnp`, `openssl s_client`, `ssh -vv`, `/proc/*/maps` |
+| Secrets | API-Tokens, Passwörter in Konfigurationen, Zugangsdaten in URLs, WireGuard-Private-Keys | **gitleaks** (falls installiert), sonst eingebaute Regeln; Ausgabe immer **redigiert** |
+
+Private Schlüssel und Secrets werden **nie** ausgegeben: erfasst werden Typ, Größe, Fingerprint des öffentlichen
+Teils, Pfad, Rechte, Eigentümer, Paket und nutzendes Programm.
+
+## Einstufung
+
+| Status | Bedeutung | Beispiele |
+|---|---|---|
+| ⛔ klassisch gebrochen | schon heute unsicher | MD5, SHA-1-Signaturen, RC4, DES/3DES, DSA, RSA < 2048, DH < 2048 |
+| 🔴 quantum-unsicher | durch Shor-Algorithmus gebrochen | RSA, DH, ECDH/X25519, ECDSA, Ed25519 |
+| 🟠 veraltet | nicht akut gebrochen | HMAC-SHA1, Blowfish, ECB-Modus |
+| 🟢 PQ-Hybrid | klassisch + PQC | X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519-sha512 |
+| 🟢 quantum-resistent | | AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS |
+
+Zusätzlich wird je Verfahren der **NIST-PQC-Sicherheitslevel** und die **CNSA-2.0-Konformität** (AES-256, SHA-384+,
+ML-KEM-1024, ML-DSA-87) ausgewiesen.
+
+### Migrationsprioritäten
+
+| Priorität | Kriterien |
+|---|---|
+| P1 kritisch | gebrochenes Verfahren in aktiver Nutzung; privater Schlüssel weltlesbar; Schlüsselaustausch ohne PQC an erreichbarem Dienst (*Harvest now, decrypt later*) |
+| P2 hoch | Schlüsselaustausch ohne PQC in Konfiguration; quantum-unsichere Dienst-Schlüssel; Zertifikate mit Gültigkeit über 2030; Binaries mit eingebetteter Public-Key-Krypto; Klartext-Secrets |
+| P3 mittel | PQ-Hybrid-KEX, aber klassische Authentisierung; Benutzer-Schlüssel; Zertifikate < 2030 |
+| P4 niedrig | Vertrauensanker/Keyrings (Migration durch CA/Distribution), Test-/Beispielmaterial aus Paketen, nur CNSA-2.0-Lücken (AES-128, SHA-256) |
+
+## Ausgabe
+
+```
+<ausgabe>/
+├── cbom.cdx.json     CycloneDX 1.6 CBOM (validiert gegen das offizielle Schema)
+├── report.md         Report: Zusammenfassung, Prioritäten, Verfahren, Bibliotheken, Binaries,
+│                     Protokolle, Zertifikate, Schlüssel, Secrets, Methodik
+├── findings.csv      alle Fundstellen (Excel, ;-getrennt), sortiert nach Priorität
+├── summary.json      Kennzahlen (für Dashboards / Vergleich mehrerer Hosts)
+├── commands.log      jeder ausgeführte Befehl (Nachvollziehbarkeit / Audit)
+└── raw/              Rohausgaben aller Werkzeuge
+```
+
+Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), sonst `0`.
+
+CBOM-Struktur: Verfahren als `cryptographic-asset` (`assetType: algorithm`, mit `primitive`,
+`nistQuantumSecurityLevel` …), Zertifikate (`certificate`, mit `signatureAlgorithmRef`/`subjectPublicKeyRef`),
+Schlüssel (`related-crypto-material`), Protokolle (`protocol`, mit `cipherSuites`), Bibliotheken (`library` mit
+`purl`), Binaries (`application`). `dependencies` verknüpft Bibliotheken (`provides`) und Fundstellen (`dependsOn`)
+mit den Verfahren; Fundorte stehen in `evidence.occurrences`, Einstufung in `properties` (`pqc:*`).
+
+## Optionen
+
+```
+pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
+              [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
+              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin]
+```
+
+- `--full`: Schlüssel und Secrets im ganzen Dateisystem suchen (Standard: /etc, /home, /root, /opt, /srv, /var/lib, /var/www, /usr/local, CA-Stores)
+- `--fast`: Binary-Scan nur Linkage, ohne Konstanten-Suche (spart Zeit auf großen Systemen)
+- `--no-probe`: keine Handshakes gegen lokale Dienste
+
+## Grenzen
+
+- Konstanten-Funde in Binaries sind **Indizien**: Sie belegen eine Implementierung, nicht deren Nutzung.
+- Passwortgeschützte Keystores/Schlüssel werden nur mit Metadaten erfasst (OpenSSH-Schlüssel ausgenommen: deren öffentlicher Teil ist unverschlüsselt).
+- Ohne root fehlen u. a. `/etc/shadow`, fremde Home-Verzeichnisse, `sshd -T` und fremde Prozesse.
+- Kein Netzwerk-Scan anderer Hosts, keine Quellcode-Analyse (dafür: sonar-cryptography, CodeQL, cdxgen).
+
+## Abgrenzung
+
+IBM Quantum Safe Explorer/Remediator, Keyfactor AgileSec und SandboxAQ AQtive Guard sind kommerziell;
+cdxgen und sonar-cryptography analysieren primär Quellcode/Repos. pqc-inventory zielt auf den **laufenden
+Linux-Host** (installierte Bibliotheken, Binaries, Schlüsselmaterial, Dienstkonfigurationen, Live-Handshakes)
+und ist vollständig offline, read-only und deterministisch.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

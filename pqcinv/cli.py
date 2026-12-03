@@ -1,0 +1,116 @@
+"""Kommandozeile: pqc-inventory [OPTIONEN]"""
+import argparse
+import datetime
+import json
+import os
+import platform
+import re
+import socket
+import time
+
+from . import __version__
+from .core import Context
+from .output import build_cbom, build_report, prioritize, summary, write_csv
+from .scanners import configs, keys, runtime, secrets, software
+
+MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
+
+
+def system_info(ctx):
+    s = ctx.inv.system
+    s["hostname"] = socket.gethostname()
+    s["kernel"] = platform.release()
+    s["machine"] = platform.machine()
+    try:
+        osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', open("/etc/os-release").read(), re.M))
+    except OSError:
+        osr = {}
+    s["os_pretty"] = osr.get("PRETTY_NAME", platform.platform())
+    s["os_id"] = osr.get("ID", "linux")
+    s["dpkg_arch"] = ctx.run(["dpkg", "--print-architecture"], record=False).strip() if ctx.have("dpkg") else ""
+    tools = {}
+    for t, cmd in (("openssl", ["openssl", "version"]), ("OpenSSH", ["ssh", "-V"]), ("gpg", ["gpg", "--version"]),
+                   ("gnutls-cli", ["gnutls-cli", "--version"]), ("gitleaks", ["gitleaks", "version"]),
+                   ("syft", ["syft", "version"]), ("keytool", ["keytool", "-help"]), ("readelf", ["readelf", "--version"]),
+                   ("cryptsetup", ["cryptsetup", "--version"])):
+        if ctx.have(cmd[0]):
+            o = ctx.run(cmd + (["-raw"] if False else []), record=False, raw=None)
+            m = re.search(r"(\d+\.\d+(?:\.\d+)?[a-z]?)", o or "")
+            tools[t] = m.group(1) if m else "installiert"
+    s["tools"] = tools
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="pqc-inventory",
+        description="Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und "
+                    "stuft jede Fundstelle hinsichtlich Quantensicherheit ein. Read-only.")
+    ap.add_argument("-o", "--out", default=None, help="Ausgabeverzeichnis (Standard: ./pqc-inventory-<host>-<datum>)")
+    ap.add_argument("-m", "--modules", default=",".join(MODULES),
+                    help="Kommagetrennt: %s (Standard: alle)" % ",".join(MODULES))
+    ap.add_argument("--skip", default="", help="Module auslassen, z. B. --skip secrets,binaries")
+    ap.add_argument("--key-paths", default=None, help="Verzeichnisse fuer Schluessel/Zertifikate (kommagetrennt)")
+    ap.add_argument("--bin-paths", default=None, help="Verzeichnisse fuer den Binary-Scan (kommagetrennt)")
+    ap.add_argument("--secret-paths", default=None, help="Verzeichnisse fuer den Secret-Scan (kommagetrennt)")
+    ap.add_argument("--full", action="store_true", help="Schluessel/Secrets im gesamten Dateisystem (/) suchen")
+    ap.add_argument("--fast", action="store_true", help="Binary-Scan nur Linkage, ohne Konstanten-Suche")
+    ap.add_argument("--no-probe", action="store_true", help="keine TLS/SSH-Handshakes gegen lokale Dienste")
+    ap.add_argument("--max-file-mb", type=int, default=2, help="max. Dateigroesse fuer Schluessel/Secret-Suche (MB)")
+    ap.add_argument("--secrets-tool", choices=["auto", "gitleaks", "builtin"], default="auto")
+    ap.add_argument("--version", action="version", version="pqc-inventory " + __version__)
+    args = ap.parse_args(argv)
+
+    mods = [m.strip() for m in args.modules.split(",") if m.strip()]
+    mods = [m for m in mods if m not in args.skip.split(",")]
+    host = socket.gethostname()
+    out = args.out or "pqc-inventory-%s-%s" % (host, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    split = lambda s: [p for p in s.split(",") if p] if s else None
+    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not args.no_probe)
+    if not ctx.is_root:
+        ctx.note("Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer "
+                 "Benutzer und 'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory")
+    t0 = time.time()
+    system_info(ctx)
+    ctx.log("Ausgabe nach %s" % ctx.out)
+    configs.build_path_refs(ctx)          # fuer die Zuordnung Schluessel -> Programm
+    steps = [("libs", lambda: software.scan_libraries(ctx)),
+             ("sbom", lambda: software.scan_syft(ctx)),
+             ("binaries", lambda: software.scan_binaries(ctx, split(args.bin_paths), deep=not args.fast)),
+             ("configs", lambda: configs.scan_configs(ctx)),
+             ("keys", lambda: keys.scan_keys(ctx, ["/"] if args.full else split(args.key_paths))),
+             ("runtime", lambda: runtime.scan_runtime(ctx)),
+             ("secrets", lambda: secrets.scan_secrets(ctx, ["/"] if args.full else split(args.secret_paths),
+                                                       args.secrets_tool if args.secrets_tool != "builtin" else "none"))]
+    for name, fn in steps:
+        if name not in mods:
+            continue
+        try:
+            fn()
+        except KeyboardInterrupt:
+            ctx.note("Abgebrochen in Modul %s" % name)
+            break
+        except Exception as ex:
+            import traceback
+            ctx.note("Modul %s fehlgeschlagen: %s" % (name, ex))
+            ctx.save_raw("errors/%s.txt" % name, traceback.format_exc())
+    ctx.log("[report] Einstufung, CBOM und Report")
+    prioritize(ctx)
+    cbom = build_cbom(ctx)
+    cbom_name = "cbom.cdx.json"
+    with open(os.path.join(ctx.out, cbom_name), "w", encoding="utf-8") as f:
+        json.dump(cbom, f, indent=2, ensure_ascii=False, default=sorted)
+    with open(os.path.join(ctx.out, "report.md"), "w", encoding="utf-8") as f:
+        f.write(build_report(ctx, cbom_name))
+    write_csv(ctx, os.path.join(ctx.out, "findings.csv"))
+    s = summary(ctx)
+    with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(dict(s, host=host, seconds=round(time.time() - t0)), f, indent=2, ensure_ascii=False)
+    ctx.cleanup()
+    print("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken" % (time.time() - t0, s["assets"],
+                                                                              s["algorithms"], s["libraries"]))
+    print("  Prioritaeten: " + ", ".join("%s=%d" % kv for kv in s["by_priority"].items()))
+    print("  CBOM:   %s\n  Report: %s\n  CSV:    %s" % (os.path.join(ctx.out, cbom_name),
+                                                       os.path.join(ctx.out, "report.md"),
+                                                       os.path.join(ctx.out, "findings.csv")))
+    # Exit-Code fuer CI/Automatisierung: 2 = P1-Funde vorhanden
+    return 2 if any(a.get("priority") == 1 for a in ctx.inv.assets) else 0
