@@ -146,6 +146,7 @@ werden als Einschränkung im Bericht genannt.
 pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
               [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
               [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en]
+              [--root DIR]
 ```
 
 - `--full`: Schlüssel und Secrets im ganzen Dateisystem suchen (Standard: /etc, /home, /root, /opt, /srv, /var/lib, /var/www, /usr/local, CA-Stores)
@@ -154,6 +155,33 @@ pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--s
 - `--lang en`: Report, CSV-Werte, Konsole und `--help` auf Englisch (Standard: `de`, unabhängig von `LANG`).
   `cbom.cdx.json` und `summary.json` sind sprachneutral und für beide Sprachen identisch, Scans bleiben also
   vergleichbar. English: `pqc-inventory --lang en --help`.
+
+- `--root DIR`: entpacktes Container-Image oder Root-Dateisystem offline scannen, ohne es zu starten (siehe unten).
+
+## Container-Images und Root-Dateisysteme scannen (`--root`)
+
+```sh
+# Docker/Podman: Dateisystem eines Images entpacken (das Image wird dabei nicht gestartet)
+c=$(docker create registry.example.com/app:1.4)
+mkdir rootfs && docker export "$c" | tar -x -C rootfs --exclude='dev/*' && docker rm "$c"
+pqc-inventory --root ./rootfs -o scan-app-1.4
+
+# Podman ohne Export:            pqc-inventory --root "$(podman image mount app:1.4)"
+# OCI-Layout (skopeo + umoci):   umoci unpack --rootless --image app:1.4 bundle && pqc-inventory --root bundle/rootfs
+# VM-/Appliance-Image:           read-only mounten und das Mount-Verzeichnis angeben
+```
+
+- Pfade im Report und in der CBOM sind Pfade **im Image** (`/etc/ssh/sshd_config`), Betriebssystem, Paketdatenbank,
+  Architektur, Hostname und Dateieigentümer stammen aus dem Image (`/etc/os-release`, dpkg/rpm/pacman/apk,
+  ELF-Header von `/bin/sh`, `/etc/hostname`, `/etc/passwd`). Die CBOM trägt `pqcinv:scan-target=rootfs`.
+- **Nichts aus dem Image wird ausgeführt.** Konfigurationen kommen aus den Dateien (`sshd_config` samt `Include`,
+  nginx/Apache/Dovecot/HAProxy, `main.cf`, Datenbanken, DNSSEC, Kubernetes); Standardwerte, die nur der laufende Dienst
+  kennt, werden mit einem Hinweis als nicht aufgelöst markiert. Laufzeitprüfung (Prozesse, Ports, Handshakes) entfällt.
+- Das Image gilt als **nicht vertrauenswürdig**: Symlinks werden innerhalb des Images aufgelöst (ein absoluter Link
+  auf `/etc/shadow` zeigt auf das `/etc/shadow` *des Images*), `..` verlässt das Image nie, Symlink-Schleifen brechen
+  ab, und es werden nur reguläre Dateien geöffnet (keine FIFOs oder Gerätedateien).
+- Images mit rpm-Datenbank brauchen `rpm` auf dem scannenden Host für die Paketzuordnung (sonst Hinweis).
+- Als root scannen, wenn das Image root-only-Dateien enthält und als root entpackt wurde.
 
 ## Grenzen
 
@@ -167,7 +195,7 @@ pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--s
 IBM Quantum Safe Explorer/Remediator, Keyfactor AgileSec und SandboxAQ AQtive Guard sind kommerziell;
 cdxgen und sonar-cryptography analysieren primär Quellcode/Repos. pqc-inventory zielt auf den **laufenden
 Linux-Host** (installierte Bibliotheken, Binaries, Schlüsselmaterial, Dienstkonfigurationen, Live-Handshakes)
-und ist vollständig offline, read-only und deterministisch.
+sowie entpackte Container-Images (`--root`) und ist vollständig offline, read-only und deterministisch.
 
 ## Lizenz
 

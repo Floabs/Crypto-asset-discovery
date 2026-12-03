@@ -1,8 +1,8 @@
 """Krypto-Bibliotheken, unterstuetzte Verfahren, Binaries (Linkage + eigene Implementierungen)."""
-import glob
 import mmap
 import os
 import re
+import stat
 import struct
 
 from ..classify import classify
@@ -153,15 +153,19 @@ def lib_family(soname):
     return None
 
 
-def iter_files(roots, skip=SKIP_DIRS):
+def iter_files(roots, skip=SKIP_DIRS, fs=None):
+    """Regular files (no symlinks, no special files) below the given guest directories, each inode once.
+    ``fs``: RootFS of the scan; None means the host."""
+    if fs is None:
+        from ..core import _HOST_FS as fs
     seen = set()
     for root in roots:
-        if not os.path.isdir(root):
+        if not fs.isdir(root):
             continue
         # An explicitly requested root wins over the skip list (e.g. --key-paths /tmp/x).
         rs = root.rstrip("/") + "/"
         rskip = tuple(s for s in skip if not rs.startswith(s.rstrip("/") + "/"))
-        for dp, dns, fns in os.walk(root, followlinks=False):
+        for dp, dns, fns in fs.walk(root):
             if dp.startswith(rskip):
                 dns[:] = []
                 continue
@@ -169,10 +173,10 @@ def iter_files(roots, skip=SKIP_DIRS):
             for fn in fns:
                 p = os.path.join(dp, fn)
                 try:
-                    st = os.lstat(p)
-                except OSError:
+                    st = fs.lstat(p)
+                except (OSError, ValueError):
                     continue
-                if not os.path.isfile(p) or os.path.islink(p):
+                if not stat.S_ISREG(st.st_mode):
                     continue
                 k = (st.st_dev, st.st_ino)
                 if k in seen:
@@ -186,7 +190,9 @@ def scan_libraries(ctx):
     ctx.log("[libs] Krypto-Bibliotheken und unterstuetzte Verfahren")
     inv = ctx.inv
     found = 0
-    out = ctx.run(["ldconfig", "-p"], raw="libs/ldconfig.txt") if ctx.have("ldconfig") else ""
+    fs = ctx.fs
+    # the ldconfig cache describes the host, never an image (0008)
+    out = ctx.run(["ldconfig", "-p"], raw="libs/ldconfig.txt") if ctx.live and ctx.have("ldconfig") else ""
     for line in out.splitlines():
         m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", line)
         if not m:
@@ -199,8 +205,11 @@ def scan_libraries(ctx):
     if not found:
         # musl (Alpine) has no ldconfig cache: walk the standard library directories instead
         ctx.cmdlog.write("$ python: Bibliotheksverzeichnisse nach Krypto-sonames durchsuchen (kein ldconfig-Cache)\n")
-        for d in LIB_DIRS:
-            for path in sorted(glob.glob(os.path.join(d, "lib*.so*"))):
+        dirs = list(LIB_DIRS)
+        if not ctx.live:     # images of any architecture: all multiarch directories
+            dirs += [d for d in fs.glob("/usr/lib/*-linux-*") + fs.glob("/lib/*-linux-*") if d not in dirs]
+        for d in dirs:
+            for path in fs.glob(os.path.join(d, "lib*.so*")):
                 fam = lib_family(os.path.basename(path))
                 if fam:
                     inv.lib(fam, paths={path}, packages={ctx.pkg_of(path)} - {""},
@@ -211,8 +220,12 @@ def scan_libraries(ctx):
     for name, d in inv.libraries.items():
         d["versions"] = {p: versions.get(p, "") for p in d.get("packages", set())}
 
-    # Verfahren pro Bibliothek: Werkzeug-Abfragen + exportierte Symbole
-    if ctx.have("openssl"):
+    # Verfahren pro Bibliothek: Werkzeug-Abfragen + exportierte Symbole. Die Werkzeuge beschreiben den
+    # scannenden Host - im Image-Modus nur Symboltabellen der Bibliotheken des Images (0008).
+    if not ctx.live:
+        ctx.note("Image-Scan: unterstuetzte Verfahren der Bibliotheken nur aus Symboltabellen (readelf); "
+                 "openssl list, ssh -Q, gnutls-cli und gpg beschreiben den scannenden Host und entfallen")
+    if ctx.live and ctx.have("openssl"):
         ver = ctx.run(["openssl", "version", "-a"], raw="libs/openssl-version.txt")
         ctx.inv.system["openssl_version"] = ver.splitlines()[0] if ver else ""
         algs = set()
@@ -237,7 +250,7 @@ def scan_libraries(ctx):
         ctx.inv.system["openssl_pqc"] = any(classify(a)["status"] in ("safe", "hybrid") and
                                             classify(a)["family"] in ("ML-KEM", "ML-DSA", "SLH-DSA", "Hybrid-KEM")
                                             for a in algs)
-    if ctx.have("gnutls-cli"):
+    if ctx.live and ctx.have("gnutls-cli"):
         o = ctx.run(["gnutls-cli", "--list"], raw="libs/gnutls-cli-list.txt")
         algs = set()
         for line in o.splitlines():
@@ -249,7 +262,7 @@ def scan_libraries(ctx):
         for a in algs:
             inv.algo(a, where="GnuTLS (gnutls-cli --list)", source="library")
         inv.lib("GnuTLS", algorithms=algs, probe="gnutls-cli --list")
-    if ctx.have("ssh"):
+    if ctx.live and ctx.have("ssh"):
         algs = set()
         for q in ("kex", "key", "cipher", "mac", "sig"):
             o = ctx.run(["ssh", "-Q", q], raw="libs/ssh-Q-%s.txt" % q)
@@ -258,7 +271,7 @@ def scan_libraries(ctx):
         ctx.inv.system["openssh_version"] = ctx.run(["ssh", "-V"], raw="libs/ssh-V.txt").strip()
         for a in algs:
             inv.algo(a, where="OpenSSH (ssh -Q)", source="library")
-    if ctx.have("gpg"):
+    if ctx.live and ctx.have("gpg"):
         o = ctx.run(["gpg", "--version"], raw="libs/gpg-version.txt")
         algs = set()
         for line in o.splitlines():
@@ -274,7 +287,8 @@ def scan_libraries(ctx):
         for name, d in inv.libraries.items():
             found = set()
             for path in sorted(d["paths"])[:3]:
-                o = ctx.run(["readelf", "--dyn-syms", "-W", path], record=True, timeout=60)
+                with fs.tool_file(path, ctx.tmp) as hp:
+                    o = ctx.run(["readelf", "--dyn-syms", "-W", hp], record=True, timeout=60) if hp else ""
                 for line in o.splitlines():
                     parts = line.split()
                     if len(parts) < 8 or parts[6] == "UND":
@@ -310,13 +324,14 @@ LANG_LIBS = [
 
 
 def scan_language_libs(ctx):
+    fs = ctx.fs
     roots = [r for r in ("/usr/lib/python3", "/usr/local/lib", "/usr/lib/python3/dist-packages", "/opt",
                          "/usr/share/java", "/home", "/root", "/srv", "/var/www", "/usr/lib/node_modules")
-             if os.path.isdir(r)]
+             if fs.isdir(r)]
     rxs = [(re.compile(r), n) for r, n in LANG_LIBS]
     hits = []
     for root in roots:
-        for dp, dns, fns in os.walk(root):
+        for dp, dns, fns in fs.walk(root):
             if dp.count("/") > 12 or dp.startswith(SKIP_DIRS):
                 dns[:] = []
                 continue
@@ -341,15 +356,16 @@ def scan_binaries(ctx, dirs=None, deep=True):
     ctx.log("[binaries] Binaries: Linkage an Krypto-Bibliotheken und eingebettete Krypto (Konstanten-Suche)")
     inv = ctx.inv
     dirs = dirs or DEFAULT_BIN_DIRS
-    known_lib_paths = {os.path.realpath(p) for d in inv.libraries.values() for p in d["paths"]}
+    fs = ctx.fs
+    known_lib_paths = {fs.realpath(p) for d in inv.libraries.values() for p in d["paths"]}
     rows, n_elf = [], 0
     ctx.cmdlog.write("$ python: ELF-Dateien unter %s; DT_NEEDED parsen; Byte-Signaturen (AES-S-Box, SHA-K, "
                      "Ed25519-d, P-256-b, ML-KEM-zetas ...) + eingebettete Versionsstrings suchen\n" % " ".join(dirs))
-    for path, st in iter_files(dirs):
+    for path, st in iter_files(dirs, fs=fs):
         if st.st_size < 64 or st.st_size > 512 * 1024 * 1024:
             continue
         try:
-            with open(path, "rb") as f:
+            with fs.open(path, "rb") as f:
                 if f.read(4) != b"\x7fELF":
                     continue
                 mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
@@ -364,7 +380,7 @@ def scan_binaries(ctx, dirs=None, deep=True):
                 d = inv.libraries.get(fam) or inv.lib(fam)
                 pkg = pkg if pkg is not None else ctx.pkg_of(path)
                 d["users"].add(path)
-            is_crypto_lib = os.path.realpath(path) in known_lib_paths or lib_family(os.path.basename(path))
+            is_crypto_lib = fs.realpath(path) in known_lib_paths or lib_family(os.path.basename(path))
             consts, embedded, go_algs = set(), set(), set()
             if deep and not is_crypto_lib:
                 for label, alg, pat in _SIG_LIST:      # mmap.find (memmem) ist ~50x schneller als Regex
@@ -403,6 +419,11 @@ def scan_binaries(ctx, dirs=None, deep=True):
             % (n_elf, len(rows), sum(1 for a in inv.assets if a["kind"] == "binary")))
 
 
+def _inside(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
 # -------------------------------------------------------- optional: syft-SBOM
 SYFT_CRYPTO = re.compile(r"(?i)^(openssl|libssl|libcrypto|gnutls|libgcrypt|nettle|libsodium|mbedtls|wolfssl|nss|"
                          r"boringssl|botan|cryptopp|liboqs|oqs|cryptography|pycryptodome|pycryptodomex|pynacl|pyopenssl|"
@@ -419,10 +440,21 @@ def scan_syft(ctx):
     ctx.log("[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete")
     path = os.path.join(ctx.raw, "sbom", "syft.cdx.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    ctx.run(["syft", "scan", "dir:/", "-q", "-o", "cyclonedx-json=" + path,
-             "--exclude", "/proc/**", "--exclude", "/sys/**", "--exclude", "/dev/**", "--exclude", "/run/**",
-             "--exclude", "/tmp/**", "--exclude", ctx.out + "/**"], timeout=3600,
-            env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})
+    if ctx.live:
+        target, pre = "dir:/", "/"
+        own = [ctx.out]
+        base = []
+    else:
+        # image: syft resolves the tree itself; excludes are relative to the scanned directory
+        target, pre = "dir:" + ctx.fs.root, "./"
+        base = ["--base-path", ctx.fs.root]       # syft: never follow links above the image root
+        own = [ctx.fs.guest(ctx.out)[1:] if _inside(ctx.out, ctx.fs.root) else None]
+    excl = [pre + d + "/**" for d in ("proc", "sys", "dev", "run", "tmp")]
+    excl += [(o if ctx.live else "./" + o) + "/**" for o in own if o]
+    args = ["syft", "scan", target, "-q", "-o", "cyclonedx-json=" + path] + base
+    for e in excl:
+        args += ["--exclude", e]
+    ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})
     import json
     try:
         bom = json.load(open(path))

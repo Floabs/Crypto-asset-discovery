@@ -1,6 +1,9 @@
 """Assertions on one distribution's scan output (runs inside the container, stdlib only).
 
-Usage: check_scan.py <out-dir> <family> <package-db> <purl-type>
+Usage: check_scan.py <out-dir> <family> <package-db> <purl-type> [--image <host-bait-file>]
+With --image the scan is an offline --root scan of the exported container (0008), run on the host:
+algorithms come from library symbols instead of `openssl list`, and the bait file that the image's
+symlinks point at must not appear in any output.
 Exit 0 when every check passes; prints one line per check.
 """
 import csv
@@ -9,6 +12,8 @@ import os
 import sys
 
 OUT, FAMILY, PKGDB, PURL = sys.argv[1:5]
+IMAGE = len(sys.argv) > 6 and sys.argv[5] == "--image"
+BAIT = open(sys.argv[6]).read().strip() if IMAGE else None
 SCAN = os.path.join(OUT, "scan")
 failures = []
 
@@ -48,8 +53,11 @@ check("OpenSSL library owned by a package", any(c.get("purl") for c in ossl),
 
 algos = {c["name"] for c in cbom["components"] if c["type"] == "cryptographic-asset"
          and c.get("cryptoProperties", {}).get("assetType") == "algorithm"}
-check("algorithms from openssl list", any(a.startswith("AES") for a in algos) and any("SHA" in a for a in algos),
-      "%d algorithms" % len(algos))
+check("algorithms from %s" % ("library symbols (image)" if IMAGE else "openssl list"),
+      any(a.startswith("AES") for a in algos) and any("SHA" in a for a in algos), "%d algorithms" % len(algos))
+if IMAGE:
+    check("scan target is rootfs", props.get("pqcinv:scan-target") == "rootfs", str(props))
+    check("kernel of the scanning host not reported", props.get("kernel") == "-", str(props.get("kernel")))
 
 with open(os.path.join(SCAN, "findings.csv"), encoding="utf-8") as f:
     rows = list(csv.DictReader(f, delimiter=";"))
@@ -106,10 +114,11 @@ for dp, _, fns in os.walk(OUT):
                 t = f.read()
         except OSError:
             continue
-        if "E2eS3cretValue" in t or "AKIAE2ETESTE2ETEST77" in t or "BEGIN PRIVATE KEY" in t or \
+        if (BAIT and BAIT in t) or "E2eS3cretValue" in t or "AKIAE2ETESTE2ETEST77" in t or "BEGIN PRIVATE KEY" in t or \
                 any(m in t for m in SERVICE_SECRETS):
             leaks.append(os.path.relpath(os.path.join(dp, fn), OUT))
-check("no secret or private key material in output", not leaks, str(leaks))
+check("no secret or private key material in output%s" % (", no host file behind image symlinks" if IMAGE else ""),
+      not leaks, str(leaks))
 
 report = read("report.md")
 check("report names the distribution", cbom["metadata"]["component"]["version"] in report)

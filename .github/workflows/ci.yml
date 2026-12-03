@@ -87,6 +87,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r tests/requirements-unit.txt
+      # rpm reads the exported rpm images' package databases in the --root scan (0008)
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends rpm && rpm --version
       - name: run distribution test
         env:
           JOBS: "1"
