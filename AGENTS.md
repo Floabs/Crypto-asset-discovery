@@ -23,7 +23,8 @@ Humans: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - Branch `NNNN-<slug>`; change directory `openspec/changes/NNNN-<slug>/`.
 - `openspec validate NNNN-<slug> --strict` before every commit that touches the change.
-- Tests: `python3 -m pytest -q` (no root, no network). Distribution behaviour: `tests/distro/`.
+- Tests: `python3 -m pytest -q` (no root, no network). Lint: `tests/lint.sh`. Distribution behaviour: `tests/distro/`.
+  CI (`ci.yml`) runs all three; the required status is `ci-ok`, and in CI a skipped test fails.
 - Keep the scan output valid: a full scan must produce a CBOM that validates against CycloneDX 1.6.
 - Final task: update the change's ROADMAP row.
 
