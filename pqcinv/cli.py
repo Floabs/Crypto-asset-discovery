@@ -135,18 +135,18 @@ def main(argv=None):
     prioritize(ctx)
     cbom = build_cbom(ctx)
     cbom_name = "cbom.cdx.json"
-    with open(os.path.join(ctx.out, cbom_name), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, cbom_name), "w", encoding="utf-8", errors="replace") as f:
         json.dump(cbom, f, indent=2, ensure_ascii=False, default=sorted)
     report_md = build_report(ctx, cbom_name)
-    with open(os.path.join(ctx.out, "report.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, "report.md"), "w", encoding="utf-8", errors="replace") as f:
         f.write(report_md)
-    with open(os.path.join(ctx.out, "report.html"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, "report.html"), "w", encoding="utf-8", errors="replace") as f:
         f.write(build_html(ctx, report_md))
-    with open(os.path.join(ctx.out, "findings.sarif"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, "findings.sarif"), "w", encoding="utf-8", errors="replace") as f:
         json.dump(build_sarif(ctx), f, indent=2, ensure_ascii=False)
     write_csv(ctx, os.path.join(ctx.out, "findings.csv"))
     s = summary(ctx)
-    with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8", errors="replace") as f:
         json.dump(dict(s, host=host, seconds=round(time.time() - t0)), f, indent=2, ensure_ascii=False)
     ctx.cleanup()
     print(t("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken", time.time() - t0, s["assets"],

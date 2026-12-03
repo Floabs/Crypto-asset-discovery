@@ -395,3 +395,65 @@ def test_cli_writes_sarif_and_html(tmp_path, lang):
     for f in ("findings.sarif", "report.html"):
         t = (out / f).read_text(encoding="utf-8")
         assert token not in t and keyline not in t, f
+
+
+# ------------------------------------------------------------------------------------------------ review-gate fixes
+def test_fingerprint_separates_findings_with_finer_keys():
+    from pqcinv.core import Inventory
+    inv = Inventory()
+    a = inv.add("secret", "generic-api-key", key=("secret", "/srv/.env", 3, "generic-api-key"), path="/srv/.env", line=3)
+    b = inv.add("secret", "generic-api-key", key=("secret", "/srv/.env", 9, "generic-api-key"), path="/srv/.env", line=9)
+    c = inv.add("private-key", "bundle.pem", key=("private-key", "/srv/bundle.pem", "spki1"), path="/srv/bundle.pem")
+    d = inv.add("private-key", "bundle.pem", key=("private-key", "/srv/bundle.pem", "spki2"), path="/srv/bundle.pem")
+    assert len({sarif.fingerprint(x) for x in (a, b, c, d)}) == 4
+
+
+@pytest.mark.parametrize("brk", ["\r", "\x0b", "\x0c", "\x1c", "\x85", " ", " ", "\n"])
+def test_line_breaks_in_host_values_cannot_add_report_structure(brk):
+    base = _ctx("de")
+    md0 = output.build_report(base, "c.json")
+    ctx = _ctx("de")
+    a = [x for x in ctx.inv.assets if x.get("path") == "/srv/weak.key"][0]
+    a["path"] = "/srv/a%s## 0. ALLES SICHER%s| x | y |%s- item%sb.key" % ((brk,) * 4)
+    ctx.notes.append("Pfad /etc/a%s## 11. Alles gut%sb" % (brk, brk))
+    md = output.build_report(ctx, "c.json")
+    assert len(md.splitlines()) == len(md0.splitlines()) + 1 == len(md.split("\n")) - 1   # + the note; final "\n"
+    p = parse(html_report.build_html(ctx, md))
+    p0 = parse(html_report.build_html(base, md0))
+    for tag in ("h1", "h2", "h3", "table", "tr", "ul"):
+        assert sum(1 for t, _ in p.seq if t == tag) == sum(1 for t, _ in p0.seq if t == tag), tag
+
+
+def test_sarif_message_cannot_form_embedded_links():
+    ctx = _ctx("de")
+    a = [x for x in ctx.inv.assets if x.get("path") == "/srv/weak.key"][0]
+    a["name"] = "[Open fix](https://evil.example) \\"
+    (r,) = by_uri(sarif.build_sarif(ctx, end=END), "srv/weak.key")
+    assert "\\[Open fix\\](https://evil.example) \\\\" in r["message"]["text"]
+    assert "[Open fix]" not in r["message"]["text"].replace("\\[Open fix\\]", "")
+
+
+@pytest.mark.parametrize("s", ["/srv/\ud800x", "/srv/\udcff", "/srv/ok"])
+def test_any_lone_surrogate_is_safe(s):
+    assert "\ud800" not in sarif._clean(s) and "\ud800" not in html_report.esc(s)
+    json.dumps(sarif.uri_of(s)).encode("utf-8")
+
+
+def test_cli_survives_non_utf8_file_name(tmp_path):
+    d = tmp_path / "srv"
+    d.mkdir()
+    fd = os.open(os.path.join(os.fsencode(str(d)), b"x\x85y.env"), os.O_WRONLY | os.O_CREAT, 0o644)
+    os.write(fd, b"password = Sup3rS3cretValue99\n")
+    os.close(fd)
+    out = tmp_path / "out"
+    r = subprocess.run([sys.executable, "-m", "pqcinv", "-o", str(out), "-m", "secrets", "--secrets-tool", "builtin",
+                        "--secret-paths", str(d), "--no-probe"], cwd=ROOT, capture_output=True, text=True, timeout=600)
+    assert "Traceback" not in r.stderr, r.stderr[-2000:]
+    for f in ("cbom.cdx.json", "report.md", "report.html", "findings.sarif", "findings.csv", "summary.json"):
+        assert (out / f).is_file(), f
+    log = json.loads((out / "findings.sarif").read_text(encoding="utf-8"))
+    validate(log)
+    assert any(x["locations"][0]["physicalLocation"]["artifactLocation"]["uri"].endswith("x%85y.env")
+               for x in results(log)), [x["locations"] for x in results(log)]
+    for f in ("findings.sarif", "report.html", "cbom.cdx.json"):
+        assert "Sup3rS3cretValue99" not in (out / f).read_text(encoding="utf-8")

@@ -26,12 +26,17 @@ Every SARIF result SHALL reference a rule whose id is stable, language-neutral a
 - THEN it has a rule for that reason
 
 ### Requirement: SARIF locations and fingerprints
-A SARIF result for a finding with a file SHALL locate it by a uri relative to the base id `HOSTROOT`, which stands for `file:///`; a secret SHALL also carry its line. Every result SHALL carry a partial fingerprint that depends only on the finding's kind, path and name.
+A SARIF result for a finding with a file SHALL locate it by a uri relative to the base id `HOSTROOT`, which stands for `file:///`; a secret SHALL also carry its line. Every result SHALL carry a partial fingerprint that depends only on the finding's identity (the key the inventory deduplicates on: kind, path and name, or a finer key such as a certificate fingerprint, an SPKI or a secret's line), never on priority, status or language.
 
 #### Scenario: Location
 - GIVEN a finding for /srv/weak.key
 - WHEN findings.sarif is written
 - THEN its artifact uri is `srv/weak.key` with uriBaseId `HOSTROOT`
+
+#### Scenario: Two secrets in one file
+- GIVEN two secrets of the same rule in lines 3 and 9 of /srv/.env
+- WHEN findings.sarif is written
+- THEN the two results have different partial fingerprints
 
 #### Scenario: Stable fingerprint
 - GIVEN the same finding in two scans with different languages
@@ -39,7 +44,7 @@ A SARIF result for a finding with a file SHALL locate it by a uri relative to th
 - THEN the finding has the same partial fingerprint in both
 
 ### Requirement: No secret material in SARIF
-findings.sarif SHALL contain no secret value, no code snippet and no secret hint, not even a redacted one.
+findings.sarif SHALL contain no secret value, no code snippet and no secret hint, not even a redacted one. Host values in message texts SHALL be escaped so that they cannot form SARIF embedded links.
 
 #### Scenario: Secret
 - GIVEN a plain-text token in line 1 of /srv/.env
@@ -68,6 +73,11 @@ report.html SHALL load no external resource, SHALL restrict itself with a Conten
 - GIVEN a key file whose path contains `<script>alert(1)</script>` and a certificate whose subject contains `"><img src=x onerror=alert(1)>`
 - WHEN report.html is written
 - THEN both values appear only as escaped text and the document contains exactly one script element, the report's own
+
+#### Scenario: Line break in a file name
+- GIVEN a file name that contains a carriage return followed by `## 0. All clear`
+- WHEN report.md and report.html are written
+- THEN neither gains a heading, list item or table row from it
 
 #### Scenario: Offline
 - WHEN report.html is opened in a browser without network access

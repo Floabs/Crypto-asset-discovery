@@ -39,9 +39,11 @@ keeps uris relative, which code-scanning services expect. Secrets get `region.st
 shows file-less results only in the alert list, not on a file; the alternative (inventing a file) would be wrong.
 
 ### D4: Fingerprints and ordering
-`partialFingerprints["pqcInventoryFinding/v1"]` = SHA-256 over kind, path and name (the identity `Inventory.add`
-already deduplicates on), independent of language, priority and wording. Results are sorted by priority, rule id,
-uri and name, rules by id, so two scans of the same host yield the same file apart from timestamps.
+`partialFingerprints["pqcInventoryFinding/v1"]` = SHA-256 over the finding's deduplication key from
+`Inventory.add` (kind/name/path, or the scanner's finer key: certificate, SSH or PGP fingerprint, SPKI, secret line),
+independent of language, priority and wording. (Review gate: kind/path/name alone merged two secrets in one file and
+two keys in one PEM bundle.) Results are sorted by priority, rule id, uri, line and fingerprint, rules by id, so two
+scans of the same host yield the same file apart from timestamps.
 
 ### D5: SARIF texts follow --lang, structure does not
 `message.text`, rule descriptions and notifications are rendered with the run's `Translator`; `run.language` is
@@ -79,6 +81,15 @@ hash (`default-src 'none'`), so even a renderer bug could not execute injected s
 `findings.sarif` (it holds findings, mirrors `findings.csv`) and `report.html` (mirrors `report.md`), always written;
 both are cheap and an option would only add a way to forget them. Code lives in two new modules so `output.py`
 stays untouched.
+
+### D10: Hardening from the review gates
+- Host values can contain any character `str.splitlines()` breaks on (`\r`, `\x0b`, `\x0c`, `\x1c`-`\x1e`, U+0085,
+  U+2028/2029). `output._t` and the report's notes now flatten all of them to a space (`output.one_line`), and the
+  HTML renderer splits only on `\n`; a file name can no longer add a heading, list item or row to report.md/.html.
+- Output files are written with `errors="replace"` (cbom, report.md/.html, findings.sarif/.csv, summary.json,
+  commands.log, raw/): a non-UTF-8 file name (surrogate-escaped) used to abort the whole scan in the CBOM dump
+  (pre-existing).
+- SARIF message texts escape `\`, `[` and `]` (SARIF 3.11.5) so a certificate CN cannot form an embedded link.
 
 ## Risks / Trade-offs
 

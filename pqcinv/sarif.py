@@ -7,6 +7,7 @@ locations, fingerprints, properties) does not. Findings are located relative to 
 """
 import datetime
 import hashlib
+import re
 from urllib.parse import quote
 
 from . import __version__
@@ -62,17 +63,30 @@ OTHER = "pqc/other"           # a reason without a rule (never expected; the cov
 def _clean(s):
     """Text safe for UTF-8 JSON: surrogate-escaped bytes of non-UTF-8 file names become U+FFFD."""
     s = "" if s is None else str(s)
-    return s.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    try:
+        return s.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    except UnicodeEncodeError:              # a lone surrogate outside U+DC80-DCFF (e.g. from a JSON \\u escape)
+        return s.encode("utf-8", "replace").decode("utf-8")
 
 
 def uri_of(path):
     """Host path -> uri relative to HOSTROOT (file:///), percent-encoded; non-UTF-8 bytes keep their value."""
-    return quote(path.lstrip("/"), safe="/", errors="surrogateescape")
+    try:
+        return quote(path.lstrip("/"), safe="/", errors="surrogateescape")
+    except UnicodeEncodeError:
+        return quote(path.lstrip("/"), safe="/", errors="replace")
 
 
 def fingerprint(a):
-    ident = "\0".join([a["kind"], a.get("path") or "", a["name"]])
-    return hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()
+    """Stable id of a finding: its deduplication key from Inventory.add (kind, name, path or, where the scanner
+    sets one, a finer key: certificate/SSH/PGP fingerprint, SPKI, secret line), never priority or wording."""
+    ident = repr(a["_key"]) if a.get("_key") is not None else repr((a["kind"], a["name"], a.get("path")))
+    return hashlib.sha256(ident.encode("utf-8", "backslashreplace")).hexdigest()
+
+
+def plain_text(s):
+    """SARIF plain-text message (3.11.5/3.11.6): escape \\, [ and ] so host values cannot form embedded links."""
+    return re.sub(r"([\\\[\]])", r"\\\1", _clean(s))
 
 
 def _rule_name(rid):
@@ -114,7 +128,7 @@ def _result(a, rid, t):
     rec = _recommendation(a, t)
     if rec:
         msg += t(". Empfehlung: %s", rec)
-    res = {"ruleId": rid, "level": LEVEL[p], "message": {"text": _clean(msg)},
+    res = {"ruleId": rid, "level": LEVEL[p], "message": {"text": plain_text(msg)},
            "partialFingerprints": {FINGERPRINT: fingerprint(a)},
            "properties": {"priority": "P%d" % p, "status": a.get("status", "unknown"), "kind": a["kind"],
                           "algorithms": [_clean(x) for x in a.get("algorithms", [])],
@@ -147,6 +161,7 @@ def build_sarif(ctx, end=None):
         results.append(_result(a, rid, t))
     results.sort(key=lambda r: (r["properties"]["priority"], r["ruleId"],
                                 r["locations"][0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", ""),
+                                r["locations"][0].get("physicalLocation", {}).get("region", {}).get("startLine", 0),
                                 r["partialFingerprints"][FINGERPRINT]))
     rules = [_rule(rid, prio, reason, t) for rid, prio, reason in sorted(used.values())]
     index = {r["id"]: i for i, r in enumerate(rules)}
@@ -165,7 +180,7 @@ def build_sarif(ctx, end=None):
         "invocations": [{"executionSuccessful": True,
                          "startTimeUtc": ctx.started.astimezone(datetime.timezone.utc).strftime(fmt),
                          "endTimeUtc": end.astimezone(datetime.timezone.utc).strftime(fmt),
-                         "toolExecutionNotifications": [{"level": "note", "message": {"text": _clean(t.text(n))}}
+                         "toolExecutionNotifications": [{"level": "note", "message": {"text": plain_text(t.text(n))}}
                                                         for n in ctx.notes]}],
         "language": LANG_TAG.get(t.lang, t.lang),
         "columnKind": "unicodeCodePoints",

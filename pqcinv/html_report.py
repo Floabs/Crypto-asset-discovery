@@ -15,7 +15,8 @@ import html
 import re
 
 from . import __version__
-from .output import PRIO_DE, _st, asset_name, translator
+from .sarif import _clean
+from .output import PRIO_DE, _st, asset_name, one_line, translator
 
 CSS = """
 :root{--bg:#fff;--fg:#1b1f24;--muted:#57606a;--line:#d0d7de;--head:#f6f8fa;--code:#eff1f3;--link:#0969da;
@@ -115,8 +116,7 @@ CSP = ("default-src 'none'; style-src %s; script-src %s; img-src 'none'; base-ur
 
 def esc(s):
     """HTML-escape any value (also quotes); surrogate-escaped bytes of non-UTF-8 names become U+FFFD."""
-    s = "" if s is None else str(s)
-    return html.escape(s.encode("utf-8", "surrogateescape").decode("utf-8", "replace"), quote=True)
+    return html.escape(_clean(s), quote=True)
 
 
 # ------------------------------------------------------------------------------------------- Markdown subset
@@ -147,7 +147,7 @@ def _cells(line):
 def markdown(md):
     """report.md -> (HTML fragment, [(level, id, heading html)])."""
     out, toc = [], []
-    lines = md.splitlines()
+    lines = [one_line(x) for x in md.split("\n")]
     i = 0
     while i < len(lines):
         line = lines[i]

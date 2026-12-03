@@ -29,7 +29,7 @@ class Context:
         self.max_file = max_file_mb * 1024 * 1024
         self.probe_network = probe_network
         self.verbose = verbose
-        self.cmdlog = open(os.path.join(self.out, "commands.log"), "w", encoding="utf-8")
+        self.cmdlog = open(os.path.join(self.out, "commands.log"), "w", encoding="utf-8", errors="replace")
         self.tmp = tempfile.mkdtemp(prefix="pqcinv-")
         os.chmod(self.tmp, 0o700)
         self.started = datetime.datetime.now(datetime.timezone.utc)
@@ -88,7 +88,7 @@ class Context:
     def save_raw(self, name, text):
         path = os.path.join(self.raw, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
             f.write(text)
 
     def tmpfile(self, data, mode=0o600):
