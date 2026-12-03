@@ -1109,7 +1109,7 @@ def scan_kerberos(ctx, root="/", live=None):
         if not ctx.have("klist"):
             ctx.note("klist nicht installiert - enctypes der Keytab %s nicht erfasst" % host)
             _cfg(ctx, "Kerberos-Keytab %s" % host, path=host, protocol="kerberos", service="Kerberos",
-                 details="enctypes nicht ermittelt (klist fehlt)", algorithms=[])
+                 details="enctypes nicht ermittelt (%s)" % "klist fehlt", algorithms=[])
             continue
         fs = _fs(root)
         kt = kt if fs.live else fs.host(host)        # confined regular file, never a symlink out of root

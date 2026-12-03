@@ -14,11 +14,14 @@ import subprocess
 import tempfile
 
 from . import classify
+from .i18n import DEFAULT_LANG, Translator
 from .rootfs import RootFS
 
 
 class Context:
-    def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False, root="/"):
+    def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False, lang=DEFAULT_LANG,
+                 root="/"):
+        self.tr = Translator(lang)   # Sprache der menschenlesbaren Ausgabe (report.md, CSV-Werte, Konsole)
         self.out = os.path.abspath(out_dir)
         self.raw = os.path.join(self.out, "raw")
         os.makedirs(self.raw, exist_ok=True)
@@ -41,13 +44,20 @@ class Context:
         self.path_refs = {}      # Datei -> [(Konfiguration, Dienst)], gefuellt von configs.build_path_refs
 
     # ------------------------------------------------------------------ helpers
-    def log(self, msg):
+    @property
+    def lang(self):
+        return self.tr.lang
+
+    def _emit(self, msg):
         print("[pqc-inventory] " + msg, flush=True)
         self.cmdlog.write("# " + msg + "\n")
 
+    def log(self, msg):
+        self._emit(self.tr.text(msg))
+
     def note(self, msg):
-        self.notes.append(msg)
-        self.log("HINWEIS: " + msg)
+        self.notes.append(msg)      # Quelltext (deutsch) - der Report uebersetzt beim Schreiben
+        self._emit(self.tr("HINWEIS: %s", self.tr.text(msg)))
 
     @staticmethod
     def have(tool):

@@ -150,7 +150,7 @@ def scan_ssh_files(ctx):
                    auth=lst(conf, "hostkeyalgorithms") or lst(conf, "pubkeyacceptedalgorithms"),
                    ciphers=lst(conf, "ciphers"), macs=lst(conf, "macs"), extra=extra)
         if a is not None and not conf.get("kexalgorithms"):
-            a["flags"] = a.get("flags", []) + ["KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version"]
+            a["flags"].append("KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version")
         ctx.note("Image-Scan: %s nicht ausgefuehrt - OpenSSH-Standardwerte nicht aufgeloest, nur explizite Werte aus %s"
                  % ("sshd -T" if role == "server" else "ssh -G", path))
 
