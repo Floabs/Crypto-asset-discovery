@@ -14,6 +14,7 @@ import re
 import sys
 
 from . import __version__
+from .i18n import AUTO, resolve_lang
 
 FORMAT = "pqc-inventory-diff"
 FORMAT_VERSION = 1
@@ -87,7 +88,8 @@ TEXT = {
         "help_new": "neuerer Scan (Verzeichnis oder CBOM-Datei)",
         "help_out": "diff.md und diff.json in dieses Verzeichnis schreiben statt Markdown auf stdout",
         "help_json": "den Vergleich als JSON auf stdout ausgeben",
-        "help_lang": "Sprache des Markdown-Berichts (Standard: de); JSON ist sprachneutral",
+        "help_lang": "Sprache des Markdown-Berichts (Standard: de; auto = aus der Umgebung, sonst en); JSON ist "
+                     "sprachneutral",
     },
     "en": {
         "title": "Comparison of two crypto inventories",
@@ -136,7 +138,8 @@ TEXT = {
         "help_new": "newer scan (directory or CBOM file)",
         "help_out": "write diff.md and diff.json into this directory instead of Markdown on stdout",
         "help_json": "print the comparison as JSON on stdout",
-        "help_lang": "language of the Markdown report (default: de); JSON is language-neutral",
+        "help_lang": "language of the Markdown report (default: de; auto = from the environment, else en); JSON is "
+                     "language-neutral",
     },
 }
 STATUS_TEXT = {
@@ -606,9 +609,9 @@ def to_markdown(doc, lang=DEFAULT_LANG):
 def _requested_lang(argv):
     for i, a in enumerate(argv):
         if a == "--lang" and i + 1 < len(argv):
-            return argv[i + 1]
+            return resolve_lang(argv[i + 1])
         if a.startswith("--lang="):
-            return a.split("=", 1)[1]
+            return resolve_lang(a.split("=", 1)[1])
     return DEFAULT_LANG
 
 
@@ -619,7 +622,7 @@ def build_parser(t):
     g = ap.add_mutually_exclusive_group()
     g.add_argument("-o", "--out", default=None, help=t("help_out"))
     g.add_argument("--json", action="store_true", help=t("help_json"))
-    ap.add_argument("--lang", choices=list(LANGS), default=DEFAULT_LANG, help=t("help_lang"))
+    ap.add_argument("--lang", choices=list(LANGS) + [AUTO], default=DEFAULT_LANG, help=t("help_lang"))
     return ap
 
 
@@ -640,6 +643,7 @@ def _extract_checked(path, bom):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser(_T(_requested_lang(argv))).parse_args(argv)      # Aufruffehler: argparse, Exit-Code 2
+    args.lang = resolve_lang(args.lang)
     t = _T(args.lang)
     try:
         old = _extract_checked(*load(args.old))
