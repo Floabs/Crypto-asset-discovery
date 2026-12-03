@@ -1,7 +1,7 @@
 # pqc-inventory
 
-Deterministisches Open-Source-Werkzeug (Python-Standardbibliothek + Bash, **keine KI zur Laufzeit**), das auf
-Debian-basierten Linux-Hosts (Debian, Ubuntu, Parrot OS, Kali …) ein strukturiertes **Krypto-Inventar** erstellt,
+Deterministisches Open-Source-Werkzeug (Python-Standardbibliothek + POSIX-sh, **keine KI zur Laufzeit**), das auf
+Linux-Hosts ein strukturiertes **Krypto-Inventar** erstellt,
 jede Fundstelle hinsichtlich **Quantensicherheit** einstuft und das Ergebnis als **CycloneDX-1.6-CBOM** sowie als
 lesbaren **Markdown-Report mit Migrationsprioritäten** ausgibt.
 
@@ -20,14 +20,40 @@ sudo pqc-inventory -o /root/cbom-$(hostname)
 
 Ohne Installation (nur Python 3.8+ und Standardwerkzeuge): `sudo python3 -m pqcinv -o ausgabe/`
 
+## Unterstützte Distributionen
+
+| Familie | Getestet in CI (Container) | Paketverwaltung / -datenbank |
+|---|---|---|
+| Debian | Debian 12, Ubuntu 24.04, Kali Rolling, Parrot | apt / dpkg |
+| RHEL/Fedora | Fedora 41, Rocky Linux 9 (auch RHEL, AlmaLinux, CentOS Stream, Amazon Linux) | dnf, yum / rpm |
+| SUSE | openSUSE Leap 15.6, Tumbleweed (auch SLES) | zypper / rpm |
+| Arch | Arch Linux (auch Manjaro, EndeavourOS) | pacman |
+| Alpine | Alpine 3.20 | apk |
+
+`install.sh` erkennt die Paketverwaltung selbst. Die Familie wird aus `/etc/os-release` (`ID`, `ID_LIKE`)
+bestimmt, die Paketzuordnung aus der tatsächlich vorhandenen Paketdatenbank.
+
+## Tests
+
+```bash
+python3 -m pytest -q                      # Unit-Tests (ohne root, ohne Netz)
+tests/distro/run.sh                       # alle Distributionen parallel in Docker-Containern
+tests/distro/run.sh fedora-41 alpine-3.20 # Auswahl; JOBS=8 für mehr Parallelität
+```
+
+Jeder Distributionstest installiert mit `install.sh` in einem frischen Container, legt Wegwerf-Schlüssel an,
+scannt als root und als unprivilegierter Benutzer, prüft 22 Erwartungen (`tests/distro/check_scan.py`) und
+validiert die CBOM strikt gegen das CycloneDX-1.6-Schema (`pip install "cyclonedx-python-lib[json-validation]"`).
+In GitHub Actions läuft jede Distribution als eigener paralleler Job.
+
 ## Was wird erfasst?
 
 | Bereich | Inhalt | Methode / Werkzeuge |
 |---|---|---|
-| Bibliotheken | OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos, liboqs, Botan …; Python-/Java-/JS-Kryptopakete; Kernel-Crypto-API | `ldconfig -p`, dpkg, `openssl list`, `gnutls-cli --list`, `ssh -Q`, `gpg --version`, exportierte Symbole (`readelf --dyn-syms`), `/proc/crypto`, optional **syft**-SBOM |
+| Bibliotheken | OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos, liboqs, Botan …; Python-/Java-/JS-Kryptopakete; Kernel-Crypto-API | `ldconfig -p`, dpkg/rpm/pacman/apk, `openssl list`, `gnutls-cli --list`, `ssh -Q`, `gpg --version`, exportierte Symbole (`readelf --dyn-syms`), `/proc/crypto`, optional **syft**-SBOM |
 | Binaries | Linkage jeder ELF-Datei an Krypto-Bibliotheken; **eigene/statisch eingebettete Krypto** | eigener ELF-Parser (DT_NEEDED); Byte-Signaturen (AES-S-Box/T-Tabellen, SHA-1/-256/-512, MD5, Keccak, ChaCha20, DES, Blowfish, Camellia, SM4, Ed25519-d, P-256-b, PKCS#1-DigestInfo, **ML-KEM-/ML-DSA-zetas**); eingebettete Versionsstrings (OpenSSL, BoringSSL, mbed TLS …); Go-Build-Info + `crypto/*`-Pakete |
 | Schlüssel & Zertifikate | X.509 (PEM/DER), private/öffentliche Schlüssel, OpenSSH-Schlüssel, authorized_keys, known_hosts, CSR, DH-Parameter, PKCS#12, Java-Keystores, OpenPGP-Keyrings (inkl. GnuPG-Secret-Keys), Kerberos-Keytabs | `openssl x509/pkey/pkcs12`, `ssh-keygen -l`, eigener openssh-key-v1-Parser, `gpg --show-keys` (auf Kopie), `keytool`, `klist` |
-| Zuordnung zu Programmen | welcher Dienst nutzt welchen Schlüssel/welches Zertifikat | Index aller Pfadverweise in `/etc` (nginx, Apache, Postfix, sshd, systemd-Units …), dpkg-Paket, Pfadheuristik, Benutzer |
+| Zuordnung zu Programmen | welcher Dienst nutzt welchen Schlüssel/welches Zertifikat | Index aller Pfadverweise in `/etc` (nginx, Apache, Postfix, sshd, systemd-Units …), Paket (dpkg/rpm/pacman/apk), Pfadheuristik, Benutzer |
 | Konfigurationen | sshd/ssh (effektiv via `sshd -T`/`ssh -G`), OpenSSL-Systemrichtlinie, nginx, Apache, Postfix, Dovecot, HAProxy, OpenVPN, WireGuard (inkl. PSK), strongSwan, LUKS, Passwort-Hashes (`/etc/shadow`, nur Zählung), Kerberos, Samba, Kernel-Modulsignatur | |
 | Laufzeit | lauschende Dienste → **echter TLS-/SSH-Handshake gegen 127.0.0.1** (ausgehandelte Gruppe, Suite, Zertifikat, PQ-Hybrid-Test); Prozesse mit geladenen Krypto-Bibliotheken, inkl. Prozesse mit **veralteter (gelöschter) Bibliotheksversion** | `ss -tlnp`, `openssl s_client`, `ssh -vv`, `/proc/*/maps` |
 | Secrets | API-Tokens, Passwörter in Konfigurationen, Zugangsdaten in URLs, WireGuard-Private-Keys | **gitleaks** (falls installiert), sonst eingebaute Regeln; Ausgabe immer **redigiert** |

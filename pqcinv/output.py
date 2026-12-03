@@ -7,6 +7,7 @@ import re
 import uuid
 
 from . import __version__
+from .scanners.keys import is_repo_keyring
 from .classify import STATUS_DE, classify, worst
 
 PRIO_DE = {1: "P1 kritisch", 2: "P2 hoch", 3: "P3 mittel", 4: "P4 niedrig", 0: "OK"}
@@ -27,8 +28,7 @@ def prioritize(ctx):
         cnsa_gap = any(c["status"] == "safe" and not c["cnsa2"] for c in cl)
         path = a.get("path") or ""
         trust_anchor = a.get("ca_store") or (k == "keystore" and re.search(r"cacerts|truststore", path)) or \
-            (k == "public-key" and (a.get("role") == "bekannter SSH-Server" or "/usr/share/keyrings" in path
-                                    or "/etc/apt/" in path))
+            (k == "public-key" and (a.get("role") == "bekannter SSH-Server" or is_repo_keyring(path)))
         if a.get("test_material") and st != "safe" and k != "secret":
             p, why = 4, "Test-/Beispielmaterial aus Softwarepaket (nicht produktiv, ggf. entfernen)"
         elif trust_anchor and st in ("broken", "vulnerable", "legacy"):
@@ -77,8 +77,7 @@ def prioritize(ctx):
                     else (3, "quantum-unsicherer Benutzer-/sonstiger Schluessel")
         elif k == "public-key":
             if st == "vulnerable":
-                p, why = 4 if a.get("role") == "bekannter SSH-Server" or "/usr/share/keyrings" in (a.get("path") or "") \
-                    or "/etc/apt" in (a.get("path") or "") else 3, "quantum-unsicherer oeffentlicher Schluessel"
+                p, why = 4 if a.get("role") == "bekannter SSH-Server" or is_repo_keyring(a.get("path")) else 3, "quantum-unsicherer oeffentlicher Schluessel"
         elif k in ("config", "keystore"):
             if st == "vulnerable":
                 p, why = 3, "quantum-unsicheres Verfahren konfiguriert"
@@ -120,8 +119,8 @@ def _occ(paths):
 def build_cbom(ctx):
     inv = ctx.inv
     host = inv.system.get("hostname", "host")
-    arch = inv.system.get("dpkg_arch", "")
-    distro = inv.system.get("os_id", "debian")
+    arch = inv.system.get("pkg_arch", "")
+    distro = inv.system.get("os_id", "linux")
     comps, deps = [], []
     # --- Algorithmen
     for name, a in sorted(inv.algorithms.items()):
@@ -160,7 +159,7 @@ def build_cbom(ctx):
         if ver:
             c["version"] = ver
         if pkg and d.get("ecosystem") != "language":
-            c["purl"] = "pkg:deb/%s/%s@%s%s" % (distro, pkg, ver, "?arch=" + arch if arch else "")
+            c["purl"] = ctx.pkgdb.purl(pkg, distro, arch)
         c["properties"] = _props({"pqc:status": d.get("status"), "pqc:pqc_capable": str(d.get("pqc_capable")).lower(),
                                   "pqc:packages": ", ".join("%s=%s" % kv for kv in sorted(vers.items())),
                                   "pqc:linked_by_binaries": len(d.get("users", ())),
@@ -286,6 +285,9 @@ def build_cbom(ctx):
             "component": {"type": "operating-system", "bom-ref": "host", "name": host,
                           "version": inv.system.get("os_pretty", ""),
                           "properties": _props({"kernel": inv.system.get("kernel"), "arch": inv.system.get("machine"),
+                                                "os:id": inv.system.get("os_id"),
+                                                "os:family": inv.system.get("os_family"),
+                                                "os:package-db": inv.system.get("package_db"),
                                                 "scan:root": str(ctx.is_root).lower()})},
             "properties": _props({"pqc:summary": json.dumps(summary(ctx))})},
         "components": comps,

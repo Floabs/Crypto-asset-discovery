@@ -1,0 +1,11 @@
+# name                 image                          family  package-db  purl-type
+debian-12              debian:12                      debian  dpkg        deb
+ubuntu-24.04           ubuntu:24.04                   debian  dpkg        deb
+kali-rolling           kalilinux/kali-rolling:latest  debian  dpkg        deb
+parrot                 parrotsec/core:latest          debian  dpkg        deb
+fedora-41              fedora:41                      rhel    rpm         rpm
+rocky-9                rockylinux:9                   rhel    rpm         rpm
+opensuse-leap-15.6     opensuse/leap:15.6             suse    rpm         rpm
+opensuse-tumbleweed    opensuse/tumbleweed:latest     suse    rpm         rpm
+arch                   archlinux:latest               arch    pacman      alpm
+alpine-3.20            alpine:3.20                    alpine  apk         apk

@@ -22,7 +22,7 @@ RULES = [
     ("OpenAI/Anthropic API Key", r"\b(sk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,})\b"),
     ("JSON Web Token", r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"),
     ("Zugangsdaten in URL", r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:([^\s/@]{4,})@[^\s/]+"),
-    ("Passwort-Zuweisung", r"(?i)(?:^|[\s\"'{,])(?:password|passwd|pwd|secret|api[_-]?key|token|client_secret)"
+    ("Passwort-Zuweisung", r"(?i)(?:^|[\s\"'{,]|[A-Za-z0-9]+_)(?:password|passwd|pwd|secret|api[_-]?key|token|client_secret)"
                            r"[\"']?\s*[:=]\s*[\"']?([^\s\"'#,;]{6,})"),
     ("WireGuard PrivateKey", r"(?im)^\s*PrivateKey\s*=\s*([A-Za-z0-9+/]{42,44}=)"),
 ]

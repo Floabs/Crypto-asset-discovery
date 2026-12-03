@@ -1,4 +1,5 @@
 """Krypto-Bibliotheken, unterstuetzte Verfahren, Binaries (Linkage + eigene Implementierungen)."""
+import glob
 import mmap
 import os
 import re
@@ -85,6 +86,8 @@ SYM_MAP = {"curve25519": "X25519", "curve448": "X448", "ml_kem": "ML-KEM", "mlke
            "slh_dsa": "SLH-DSA", "sphincs": "SLH-DSA", "des": "DES", "des3": "3DES", "keccak": "Keccak",
            "sha3": "Keccak", "dh": "DH", "ffdhe": "DH", "rsa": "RSA", "siphash": None}
 
+LIB_DIRS = ["/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib", "/lib/x86_64-linux-gnu",
+            "/usr/lib/x86_64-linux-gnu", "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu"]
 DEFAULT_BIN_DIRS = ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/libexec", "/usr/local", "/opt",
                     "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/snap", "/srv", "/home", "/root"]
 SKIP_DIRS = ("/proc", "/sys", "/dev", "/run", "/tmp", "/var/tmp", "/usr/lib/debug", "/usr/share/doc",
@@ -155,11 +158,14 @@ def iter_files(roots, skip=SKIP_DIRS):
     for root in roots:
         if not os.path.isdir(root):
             continue
+        # An explicitly requested root wins over the skip list (e.g. --key-paths /tmp/x).
+        rs = root.rstrip("/") + "/"
+        rskip = tuple(s for s in skip if not rs.startswith(s.rstrip("/") + "/"))
         for dp, dns, fns in os.walk(root, followlinks=False):
-            if dp.startswith(skip):
+            if dp.startswith(rskip):
                 dns[:] = []
                 continue
-            dns[:] = [d for d in dns if not os.path.join(dp, d).startswith(skip)]
+            dns[:] = [d for d in dns if not os.path.join(dp, d).startswith(rskip)]
             for fn in fns:
                 p = os.path.join(dp, fn)
                 try:
@@ -179,7 +185,8 @@ def iter_files(roots, skip=SKIP_DIRS):
 def scan_libraries(ctx):
     ctx.log("[libs] Krypto-Bibliotheken und unterstuetzte Verfahren")
     inv = ctx.inv
-    out = ctx.run(["ldconfig", "-p"], raw="libs/ldconfig.txt")
+    found = 0
+    out = ctx.run(["ldconfig", "-p"], raw="libs/ldconfig.txt") if ctx.have("ldconfig") else ""
     for line in out.splitlines():
         m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", line)
         if not m:
@@ -187,15 +194,20 @@ def scan_libraries(ctx):
         soname, arch, path = m.groups()
         fam = lib_family(soname)
         if fam:
+            found += 1
             inv.lib(fam, paths={path}, packages={ctx.pkg_of(path)} - {""}, sonames={soname})
-    # Paketversionen
-    pk = ctx.run(["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${Status}\n"], raw="libs/dpkg-all.tsv")
-    versions = {}
-    for line in pk.splitlines():
-        p = line.split("\t")
-        if len(p) >= 3 and "installed" in p[2]:
-            versions[p[0].split(":")[0]] = p[1]
+    if not found:
+        # musl (Alpine) has no ldconfig cache: walk the standard library directories instead
+        ctx.cmdlog.write("$ python: Bibliotheksverzeichnisse nach Krypto-sonames durchsuchen (kein ldconfig-Cache)\n")
+        for d in LIB_DIRS:
+            for path in sorted(glob.glob(os.path.join(d, "lib*.so*"))):
+                fam = lib_family(os.path.basename(path))
+                if fam:
+                    inv.lib(fam, paths={path}, packages={ctx.pkg_of(path)} - {""},
+                            sonames={os.path.basename(path)})
+    versions = ctx.pkgdb.versions()
     ctx.pkg_versions = versions
+    ctx.save_raw("libs/packages.tsv", "\n".join("%s\t%s" % kv for kv in sorted(versions.items())))
     for name, d in inv.libraries.items():
         d["versions"] = {p: versions.get(p, "") for p in d.get("packages", set())}
 

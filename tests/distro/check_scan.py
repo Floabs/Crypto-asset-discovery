@@ -1,0 +1,100 @@
+"""Assertions on one distribution's scan output (runs inside the container, stdlib only).
+
+Usage: check_scan.py <out-dir> <family> <package-db> <purl-type>
+Exit 0 when every check passes; prints one line per check.
+"""
+import csv
+import json
+import os
+import sys
+
+OUT, FAMILY, PKGDB, PURL = sys.argv[1:5]
+SCAN = os.path.join(OUT, "scan")
+failures = []
+
+
+def check(name, ok, detail=""):
+    print("%s %s%s" % ("PASS" if ok else "FAIL", name, (" -- " + detail) if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+def read(name):
+    with open(os.path.join(SCAN, name), encoding="utf-8") as f:
+        return f.read()
+
+
+for f in ("cbom.cdx.json", "report.md", "findings.csv", "summary.json", "commands.log"):
+    check("output file %s" % f, os.path.isfile(os.path.join(SCAN, f)))
+if failures:
+    sys.exit(1)
+
+cbom = json.loads(read("cbom.cdx.json"))
+check("CycloneDX 1.6 header", cbom.get("bomFormat") == "CycloneDX" and cbom.get("specVersion") == "1.6")
+props = {p["name"]: p["value"] for p in cbom["metadata"]["component"].get("properties", [])}
+check("os family detected", props.get("os:family") == FAMILY, "got %r" % props.get("os:family"))
+check("package database detected", props.get("os:package-db") == PKGDB, "got %r" % props.get("os:package-db"))
+
+libs = [c for c in cbom["components"] if c["type"] == "library"]
+owned = [c for c in libs if c.get("purl", "").startswith("pkg:%s/" % PURL)]
+check("crypto libraries found", len(libs) >= 2, "%d libraries" % len(libs))
+check("libraries mapped to %s packages (purl pkg:%s/...)" % (PKGDB, PURL), len(owned) >= 1,
+      "purls: %s" % [c.get("purl") for c in libs][:8])
+check("package versions resolved", all(c.get("version") for c in owned) and bool(owned))
+ossl = [c for c in libs if c["name"].startswith("OpenSSL")]
+check("OpenSSL library owned by a package", any(c.get("purl") for c in ossl),
+      "OpenSSL components: %s" % [(c["name"], c.get("purl")) for c in ossl])
+
+algos = {c["name"] for c in cbom["components"] if c["type"] == "cryptographic-asset"
+         and c.get("cryptoProperties", {}).get("assetType") == "algorithm"}
+check("algorithms from openssl list", any(a.startswith("AES") for a in algos) and any("SHA" in a for a in algos),
+      "%d algorithms" % len(algos))
+
+with open(os.path.join(SCAN, "findings.csv"), encoding="utf-8") as f:
+    rows = list(csv.DictReader(f, delimiter=";"))
+by_path = {}
+for r in rows:
+    by_path.setdefault(r["path"], []).append(r)
+
+
+def find(path):
+    return by_path.get(path, [])
+
+
+wr = find("/srv/e2e/world-readable.key")
+check("world-readable RSA key is P1", any(r["priority"].startswith("P1") and "RSA" in r["algorithms"] for r in wr),
+      str(wr))
+check("EC P-256 certificate found", any("P-256" in r["algorithms"] or "P256" in r["algorithms"].replace("-", "")
+                                         or "secp256r1" in r["algorithms"] or "prime256v1" in r["algorithms"]
+                                         for r in find("/etc/e2e-tls/server.crt")), str(find("/etc/e2e-tls/server.crt")))
+check("Ed25519 SSH key found", any("ED25519" in r["algorithms"].upper() for r in find("/root/.ssh/id_ed25519")),
+      str(find("/root/.ssh/id_ed25519")))
+sec = [r for r in rows if r["kind"] == "secret" and r["path"] == "/srv/e2e/app/.env"]
+check("secrets in .env found", len(sec) >= 2, str(sec))
+
+leaks = []
+for dp, _, fns in os.walk(OUT):
+    for fn in fns:
+        try:
+            with open(os.path.join(dp, fn), encoding="utf-8", errors="replace") as f:
+                t = f.read()
+        except OSError:
+            continue
+        if "E2eS3cretValue" in t or "AKIAE2ETESTE2ETEST77" in t or "BEGIN PRIVATE KEY" in t:
+            leaks.append(os.path.relpath(os.path.join(dp, fn), OUT))
+check("no secret or private key material in output", not leaks, str(leaks))
+
+report = read("report.md")
+check("report names the distribution", cbom["metadata"]["component"]["version"] in report)
+check("no Python traceback in commands.log", "Traceback (most recent call last)" not in read("commands.log"))
+
+user = os.path.join(OUT, "scan-user", "report.md")
+if os.path.isdir(os.path.join(OUT, "scan-user")):
+    ok = os.path.isfile(user)
+    check("unprivileged scan completed", ok)
+    if ok:
+        with open(user, encoding="utf-8") as f:
+            check("unprivileged scan notes reduced visibility", "Nicht als root" in f.read())
+
+print("\n%d check(s) failed" % len(failures) if failures else "\nall checks passed")
+sys.exit(1 if failures else 0)

@@ -34,8 +34,8 @@ class Context:
         self.is_root = os.geteuid() == 0
         self.inv = Inventory()
         self.notes = []          # Hinweise fuer den Report (uebersprungene Schritte etc.)
-        self._dpkg_cache = {}
-        self._dpkg_index = None
+        self._pkgdb = None
+        self.path_refs = {}      # Datei -> [(Konfiguration, Dienst)], gefuellt von configs.build_path_refs
 
     # ------------------------------------------------------------------ helpers
     def log(self, msg):
@@ -57,6 +57,8 @@ class Context:
         if record:
             self.cmdlog.write("$ " + txt + "\n")
             self.cmdlog.flush()
+        if isinstance(inp, bytes) and not binary:      # text mode needs str input (PEM blobs arrive as bytes)
+            inp = inp.decode("latin-1")
         e = dict(os.environ, LC_ALL="C", LANG="C")
         if env:
             e.update(env)
@@ -92,25 +94,16 @@ class Context:
         self.cmdlog.close()
 
     # ------------------------------------------------------------ package owner
+    @property
+    def pkgdb(self):
+        if self._pkgdb is None:
+            from .pkgdb import PackageDB
+            self._pkgdb = PackageDB(runner=lambda cmd: self.run(cmd, timeout=600))
+        return self._pkgdb
+
     def pkg_of(self, path):
-        """Debian-Paket, das die Datei installiert hat (ueber /var/lib/dpkg/info/*.list, schnell)."""
-        if self._dpkg_index is None:
-            self._dpkg_index = {}
-            for lst in _glob("/var/lib/dpkg/info/*.list"):
-                pkg = os.path.basename(lst)[:-5].split(":")[0]
-                try:
-                    with open(lst, encoding="utf-8", errors="replace") as f:
-                        for line in f:
-                            self._dpkg_index[line.rstrip("\n")] = pkg
-                except OSError:
-                    pass
-        p = self._dpkg_index.get(path)
-        if p is None:
-            real = os.path.realpath(path)
-            p = self._dpkg_index.get(real)
-            if p is None and real.startswith("/usr/"):        # usrmerge: /lib -> /usr/lib
-                p = self._dpkg_index.get(real[4:])
-        return p or ""
+        """Installed package that owns the file (dpkg, rpm, pacman or apk), "" if none."""
+        return self.pkgdb.owner(path)
 
 
 def _glob(pattern):

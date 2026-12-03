@@ -33,11 +33,11 @@ explainable result they are allowed to run on production systems.
 
 | Family | Examples | Package database | Status |
 |---|---|---|---|
-| Debian | Debian, Ubuntu, Kali, Parrot, Mint | dpkg | supported (0.1.0) |
-| RHEL/Fedora | Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream, Amazon Linux | rpm | target, ROADMAP 0001 |
-| SUSE | openSUSE Leap/Tumbleweed, SLES | rpm | target, ROADMAP 0001 |
-| Arch | Arch Linux, Manjaro, EndeavourOS | pacman | target, ROADMAP 0001 |
-| Alpine | Alpine Linux | apk | target, ROADMAP 0001 |
+| Debian | Debian, Ubuntu, Kali, Parrot, Mint | dpkg | supported (0.1.0), CI-tested |
+| RHEL/Fedora | Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream, Amazon Linux | rpm | supported (0001), CI-tested |
+| SUSE | openSUSE Leap/Tumbleweed, SLES | rpm | supported (0001), CI-tested |
+| Arch | Arch Linux, Manjaro, EndeavourOS | pacman | supported (0001), CI-tested |
+| Alpine | Alpine Linux | apk | supported (0001), CI-tested |
 
 ## Capabilities
 
@@ -57,7 +57,7 @@ explainable result they are allowed to run on production systems.
 
 - Code: Python 3.8+ stdlib, package `pqcinv/`, one module per scanner under `pqcinv/scanners/`.
 - Tests: `tests/unit` (pytest, no root, no network), `tests/distro` (container per distribution
-  family, full scan + schema validation). Target: CI runs both on every pull request (ROADMAP).
+  family, full scan + schema validation). CI runs both on every pull request.
 - Work flows through OpenSpec changes (`openspec/changes/NNNN-<slug>/`) and ROADMAP.md rows.
   Change numbers are reserved in ROADMAP.md before a change is created, so parallel work never collides.
   External contributions start as a change-proposal issue, see CONTRIBUTING.md.

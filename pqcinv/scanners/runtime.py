@@ -47,8 +47,38 @@ def scan_processes(ctx):
         ctx.note("Ohne Root sind nur eigene Prozesse in /proc sichtbar")
 
 
+def proc_net_listen(root="/proc"):
+    """Fallback without ss (e.g. minimal containers): LISTEN sockets from /proc/net/tcp{,6}."""
+    import socket
+    import struct
+    res = []
+    for fn, fam in (("net/tcp", socket.AF_INET), ("net/tcp6", socket.AF_INET6)):
+        try:
+            lines = open(os.path.join(root, fn)).read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            p = line.split()
+            if len(p) < 4 or p[3] != "0A":          # 0A = TCP_LISTEN
+                continue
+            hexaddr, hexport = p[1].split(":")
+            raw = bytes.fromhex(hexaddr)
+            if fam == socket.AF_INET:
+                addr = socket.inet_ntop(fam, raw[::-1])
+            else:
+                addr = socket.inet_ntop(fam, b"".join(struct.pack("<I", w) for w in struct.unpack(">4I", raw)))
+            res.append("LISTEN 0 0 %s:%d 0.0.0.0:*" % (addr if fam == socket.AF_INET else "[%s]" % addr,
+                                                        int(hexport, 16)))
+    return "\n".join(res)
+
+
 def listening(ctx):
-    o = ctx.run(["ss", "-H", "-tlnp"], raw="runtime/ss-tlnp.txt") if ctx.have("ss") else ""
+    if ctx.have("ss"):
+        o = ctx.run(["ss", "-H", "-tlnp"], raw="runtime/ss-tlnp.txt")
+    else:
+        ctx.cmdlog.write("$ python: /proc/net/tcp{,6} lesen (ss nicht installiert)\n")
+        o = proc_net_listen()
+        ctx.save_raw("runtime/proc-net-listen.txt", o)
     res = []
     for line in o.splitlines():
         p = line.split()
