@@ -152,6 +152,30 @@ def _props(d):
     return [{"name": k, "value": str(v)} for k, v in d.items() if v not in (None, "", [], {}, set())]
 
 
+# English text layer of the CBOM (0014): German property -> English sibling. Written for every --lang, so the CBOM
+# stays language-neutral; values are what report.md shows with --lang en.
+EN_SIBLING = {"pqc:status_de": "pqc:status_en", "pqc:priority": "pqc:priority_en",
+              "pqc:priority_reason": "pqc:priority_reason_en", "pqc:recommendation": "pqc:recommendation_en",
+              "pqc:advisory": "pqc:advisory_en", "pqc:flags": "pqc:flags_en", "pqc:purpose": "pqc:purpose_en",
+              "pqc:role": "pqc:role_en", "pqc:protection": "pqc:protection_en"}
+MAX_EN = 1024       # longer values are host data, copied unchanged (template regexes are not meant for them)
+_EN = Translator("en")
+
+
+def _en(s):
+    return _EN.text(s) if isinstance(s, str) and len(s) <= MAX_EN else s
+
+
+def _with_en(d, flags=None):
+    """Props dict -> same dict with an English sibling after every German text property that is set."""
+    out = {}
+    for k, v in d.items():
+        out[k] = v
+        if k in EN_SIBLING and v not in (None, ""):
+            out[EN_SIBLING[k]] = "; ".join(_en(f) for f in flags) if k == "pqc:flags" and flags is not None else _en(v)
+    return out
+
+
 def _occ(paths):
     paths = [p for p in paths if p]
     return {"occurrences": [{"location": p} for p in sorted(set(paths))[:200]]} if paths else None
@@ -193,12 +217,12 @@ def build_cbom(ctx):
             ap["classicalSecurityLevel"] = a["classical_bits"]
         c = {"type": "cryptographic-asset", "bom-ref": "algo:" + name, "name": name,
              "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": ap},
-             "properties": _props({"pqc:status": a["status"], "pqc:status_de": STATUS_DE[a["status"]],
-                                   "pqc:threat": a["threat"], "pqc:cnsa2_compliant": str(a["cnsa2"]).lower(),
-                                   "pqc:recommendation": a["recommendation"],
-                                   "pqc:math_basis": a.get("basis"), "pqc:advisory": a.get("advisory"),
-                                   "pqc:found_by": ", ".join(sorted(a["sources"])),
-                                   "pqc:raw_names": ", ".join(sorted(a["raw_names"])[:20])})}
+             "properties": _props(_with_en({"pqc:status": a["status"], "pqc:status_de": STATUS_DE[a["status"]],
+                                            "pqc:threat": a["threat"], "pqc:cnsa2_compliant": str(a["cnsa2"]).lower(),
+                                            "pqc:recommendation": a["recommendation"],
+                                            "pqc:math_basis": a.get("basis"), "pqc:advisory": a.get("advisory"),
+                                            "pqc:found_by": ", ".join(sorted(a["sources"])),
+                                            "pqc:raw_names": ", ".join(sorted(a["raw_names"])[:20])}))}
         ev = _occ(a["occurrences"])
         if ev:
             c["evidence"] = ev
@@ -241,6 +265,8 @@ def build_cbom(ctx):
                       "pqc:pq_basis": ", ".join(a.get("pq_basis") or []),
                       "pqc:file_owner": "%s:%s %s" % (a["file"]["owner"], a["file"]["group"], a["file"]["mode"])
                       if a.get("file") else ""}
+        if k in GENERATED_NAMES:
+            base_props["pqc:name_en"] = _en(a["name"])
         ev = _occ([a.get("path")] + a.get("also_at", []))
         if k == "certificate":
             cp = {"subjectName": a["subject"], "issuerName": a["issuer"], "certificateFormat": "X.509"}
@@ -321,6 +347,7 @@ def build_cbom(ctx):
                  "properties": _props(dict(base_props, **{"pqc:details": a.get("details"),
                                                           "pqc:protection": a.get("protection"),
                                                           "pqc:service": a.get("service")}))}
+        c["properties"] = _props(_with_en({p["name"]: p["value"] for p in c["properties"]}, a.get("flags", [])))
         if ev:
             c["evidence"] = ev
         comps.append(c)

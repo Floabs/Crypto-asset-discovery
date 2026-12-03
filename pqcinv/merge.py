@@ -19,7 +19,7 @@ import uuid
 
 from . import __version__
 from .diff import _CTRL, KIND_TEXT, STATUS_SEV, _esc, _when, parse_priority, prio_label
-from .i18n import DEFAULT_LANG, LANGS, Translator
+from .i18n import DEFAULT_LANG, LANG_CHOICES, LANGS, Translator, resolve_lang
 from .output import GENERATED_NAMES, PRIO_DE, _basis, _st
 
 FORMAT = "pqc-inventory-fleet"
@@ -323,7 +323,12 @@ def merge(scans, caveats, name="fleet"):
                     platform = ap["implementationPlatform"]
                     ap = {k: v for k, v in ap.items() if k != "implementationPlatform"}
                     body["cryptoProperties"] = dict(body["cryptoProperties"], algorithmProperties=ap)
-            canon = _canon(body)
+            # die englische Textschicht (0014, "*_en") ist aus den deutschen Eigenschaften abgeleitet und gehoert
+            # nicht zur Identitaet: Scans vor und nach 0014 ergeben dieselbe Variante
+            ident = dict(body, properties=[p for p in body.get("properties") or [] if not p["name"].endswith("_en")])
+            if not ident["properties"]:
+                del ident["properties"]
+            canon = _canon(ident)
             ref = c["bom-ref"]
             if cat == "algorithm":
                 form = algo_forms.setdefault(ref, {}).setdefault(canon, {"body": body, "hosts": 0, "first": si})
@@ -683,6 +688,7 @@ def _requested_lang(argv):
         lang = pre.parse_known_args(argv)[0].lang
     except SystemExit:
         return DEFAULT_LANG
+    lang = resolve_lang(lang)
     return lang if lang in LANGS else DEFAULT_LANG
 
 
@@ -698,8 +704,9 @@ def build_parser(t):
     ap.add_argument("-o", "--out", default=None,
                     help=t("Ausgabeverzeichnis (Standard: ./pqc-inventory-fleet-<datum>)"))
     ap.add_argument("--name", default="fleet", help=t("Name der Flotte in CBOM und Report (Standard: fleet)"))
-    ap.add_argument("--lang", choices=list(LANGS), default=DEFAULT_LANG,
-                    help=t("Sprache von report.md (Standard: de); CBOM und summary.json sind sprachneutral"))
+    ap.add_argument("--lang", choices=list(LANG_CHOICES), default=DEFAULT_LANG,
+                    help=t("Sprache von report.md (Standard: de; auto = aus der Umgebung, sonst en); CBOM und "
+                           "summary.json sind sprachneutral"))
     return ap
 
 
@@ -711,6 +718,7 @@ def _err(msg):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)      # Aufruffehler: argparse, Exit-Code 2
+    args.lang = resolve_lang(args.lang)
     t = Translator(args.lang)
     out = args.out or "pqc-inventory-fleet-%s" % datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     try:

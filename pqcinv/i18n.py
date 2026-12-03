@@ -13,10 +13,14 @@ Lookup order in ``Translator.text``:
 Anything that still does not match is returned unchanged (German): a missing entry never breaks a scan.
 tests/unit/test_i18n.py fails when a German text that can reach the report has no entry.
 """
+import os
 import re
 
 LANGS = ("de", "en")
 DEFAULT_LANG = "de"
+AUTO = "auto"
+LANG_CHOICES = LANGS + (AUTO,)      # what --lang accepts; AUTO is resolved by resolve_lang() before any output
+AUTO_FALLBACK = "en"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
 ARG_IDS = frozenset([
@@ -810,8 +814,11 @@ UI = {
     "Binary-Scan nur Linkage, ohne Konstanten-Suche": "binary scan: linkage only, no constant search",
     "keine TLS/SSH-Handshakes gegen lokale Dienste": "no TLS/SSH handshakes against local services",
     "max. Dateigroesse fuer Schluessel/Secret-Suche (MB)": "max. file size for the key/secret search (MB)",
-    "Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json sind sprachneutral":
-        "language of report.md, CSV values and console (default: de); CBOM and summary.json are language-neutral",
+    "Sprache von report.md, CSV-Werten und Konsole (Standard: de; auto = aus LANGUAGE/LC_ALL/LC_MESSAGES/LANG, sonst "
+    "en); CBOM und summary.json sind sprachneutral":
+        "language of report.md, CSV values and console (default: de; auto = from LANGUAGE/LC_ALL/LC_MESSAGES/LANG, "
+        "else en); CBOM and summary.json are language-neutral",
+    "Sprache (--lang auto): %s": "Language (--lang auto): %s",
     "entpacktes Container-Image / Root-Dateisystem offline scannen (z. B. docker export | tar -x), ohne es "
     "auszufuehren; Pfade werden innerhalb von DIR aufgeloest (Standard: / = dieser Host)":
         "scan an unpacked container image / root file system offline (e.g. docker export | tar -x) without running "
@@ -886,8 +893,10 @@ UI = {
         "output directory (default: ./pqc-inventory-fleet-<date>)",
     "Name der Flotte in CBOM und Report (Standard: fleet)":
         "name of the fleet in CBOM and report (default: fleet)",
-    "Sprache von report.md (Standard: de); CBOM und summary.json sind sprachneutral":
-        "language of report.md (default: de); CBOM and summary.json are language-neutral",
+    "Sprache von report.md (Standard: de; auto = aus der Umgebung, sonst en); CBOM und summary.json sind "
+    "sprachneutral":
+        "language of report.md (default: de; auto = from the environment, else en); CBOM and summary.json are "
+        "language-neutral",
     "Fundstellen (eindeutig)": "Findings (unique)",
     "Fundstellen auf allen Hosts zusammen": "Findings on all hosts together",
     "Hosts mit P1-Fundstellen": "Hosts with P1 findings",
@@ -1004,3 +1013,28 @@ class Translator:
 
     def join(self, items, sep="; "):
         return sep.join(self.text(x) for x in items or [])
+
+
+def _language_part(value):
+    """'de_AT.UTF-8@euro' -> 'de'; 'C.UTF-8' -> 'c'."""
+    return re.split(r"[_.@]", (value or "").strip(), maxsplit=1)[0].lower()
+
+
+def resolve_lang(lang, environ=None):
+    """Resolve ``--lang auto`` from the environment (gettext order); other values are returned unchanged.
+
+    Effective locale = first non-empty of LC_ALL, LC_MESSAGES, LANG. Unset, C or POSIX -> English and LANGUAGE is
+    ignored (as gettext does). Otherwise the first supported entry of LANGUAGE, then the locale's language, else
+    English. The default (``de``) never reads the environment (invariant 3, deterministic output).
+    """
+    if lang != AUTO:
+        return lang
+    env = os.environ if environ is None else environ
+    locale = next((env.get(k) for k in ("LC_ALL", "LC_MESSAGES", "LANG") if env.get(k)), "")
+    base = _language_part(locale)
+    if base in ("", "c", "posix"):
+        return AUTO_FALLBACK
+    for item in (env.get("LANGUAGE") or "").split(":"):
+        if _language_part(item) in LANGS:
+            return _language_part(item)
+    return base if base in LANGS else AUTO_FALLBACK
