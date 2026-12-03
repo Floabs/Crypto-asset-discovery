@@ -160,7 +160,7 @@ def main(argv=None):
         from .merge import main as merge_main
         return merge_main(argv[1:])
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
-    auto = args.lang == AUTO
+    args.lang_auto = args.lang == AUTO
     args.lang = resolve_lang(args.lang)
     t = Translator(args.lang)
     if args.image is not None:
@@ -251,7 +251,7 @@ def _scan(args, t, root, fs_meta=None, image=None, image_notes=()):
     elif not ctx.is_root:
         ctx.note("Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer "
                  "Benutzer und 'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory")
-    if auto:
+    if args.lang_auto:
         ctx.log(t("Sprache (--lang auto): %s", args.lang))
     t0 = time.time()
     system_info(ctx)
