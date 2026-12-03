@@ -19,11 +19,11 @@
 
 - [x] 4.0 Distro E2E: `tests/distro/fake_starttls.py` started before the root scan; `check_scan.py` asserts the STARTTLS SMTP entry (key exchange, suite, plaintext-login flag, certificate) and the P4 plaintext POP3 entry
 
-- [ ] 4.1 Real scan `-m runtime` with Postfix, Dovecot (IMAP/POP3 + 993/995), slapd without TLS, PostgreSQL 16 and MariaDB 10.11 without TLS
-- [ ] 4.2 Independent review gates (correctness, security/invariants, spec compliance)
-- [ ] 4.3 Full unit suite, `tests/lint.sh`, `openspec validate --strict`
+- [x] 4.1 Real scan `-m runtime` with Postfix, Dovecot (IMAP/POP3 + 993/995), slapd without TLS, PostgreSQL 16 and MariaDB 10.11 without TLS
+- [x] 4.2 Independent review gates (correctness, security/invariants, spec compliance): 34 findings, all real ones fixed with regression tests (see PR)
+- [x] 4.3 Full unit suite, `tests/lint.sh`, `openspec validate --strict`
 
 ## 5. Docs and roadmap
 
 - [x] 5.1 README: runtime probing covers STARTTLS
-- [ ] 5.2 Update the ROADMAP.md row of 0012 (status + evidence)
+- [x] 5.2 Update the ROADMAP.md row of 0012 (status + evidence)

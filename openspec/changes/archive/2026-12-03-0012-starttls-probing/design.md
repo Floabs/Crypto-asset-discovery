@@ -20,7 +20,9 @@ services. Cost: two connections per service. Reversible: the negotiation is a pu
 exposed by `ssl` before Python 3.15 (used when present), so the key exchange stays empty and the finding says
 the PQ-hybrid test was not possible ("openssl nicht installiert"). Also used when `s_client` fails, e.g.
 OpenSSL 1.1.0 without `-starttls postgres`; the entry then carries `handshake=python-ssl` and the flag says the
-test was not possible because the handshake ran via Python ssl.
+test was not possible because the handshake ran via Python ssl. Without a group the suite alone (AES/SHA) would
+rank the entry "safe": when the linked TLS library has no ML-KEM (OpenSSL < 3.5) the key exchange can only be
+classical and is recorded as ECDH (flagged as inferred); otherwise key exchange and status stay "unknown".
 
 ### D3 - Which ports
 Well-known port first, then the listening process name. Implicit-TLS ports are excluded (they are direct TLS).
@@ -71,6 +73,9 @@ reported instead of "handshake failed"; its handshake runs non-blocking under th
   `EHLO`+`QUIT` per scan from 127.0.0.1; loopback is normally ignored by such tools.
 - Pre-TLS banners can contain the host name; they go to `raw/` with control characters escaped, like the
   existing `s_client` output.
+- MySQL counts aborted handshakes from non-loopback client addresses toward `max_connect_errors`; the probe
+  connects from the listener's own address, normally exempt (loopback) - a specific-address bind sees about four
+  aborted connections per scan.
 - Impersonation: any local user can listen on a free well-known port (2525, 5432 if free, 3306) or name a process
   `postgres` and steer that port's finding, e.g. a fake "no TLS" P1. The scanner reports what answers on the
   port, which is the same trust level as the existing direct TLS probe; the process name and PID are in `raw/`.

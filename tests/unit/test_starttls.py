@@ -554,3 +554,57 @@ def test_python_handshake_deadline(monkeypatch):
     assert time.monotonic() - t0 < 2.5
     a.close()
     b.close()
+
+
+@pytest.mark.parametrize("libver,kex_status,flag", [
+    ((3, 0, 13), "vulnerable", "Gruppe nicht ermittelbar (Python-ssl): lokale TLS-Bibliothek ohne ML-KEM, "
+                               "Schluesselaustausch daher klassisch"),
+    ((3, 5, 0), "unknown", "Gruppe nicht ermittelbar (Python-ssl): Schluesselaustausch unbekannt")])
+def test_python_fallback_never_ranks_safe_without_group(ctx, smtp, monkeypatch, libver, kex_status, flag):
+    monkeypatch.setattr(type(ctx), "have", staticmethod(lambda tool: tool != "openssl"))
+    monkeypatch.setattr(runtime.ssl, "OPENSSL_VERSION_INFO", libver)
+    assert runtime.probe_starttls(ctx, svc(smtp.port, public=True), "127.0.0.1", "c")
+    prioritize(ctx)
+    a = one(ctx, "SMTP-Dienst c")
+    assert flag in a["flags"] and a["kex_status"] == kex_status and a["status"] != "safe"
+    if kex_status == "vulnerable":
+        assert a["priority"] == 1
+
+
+def test_ldap_four_byte_length_and_notice_of_disconnection():
+    def srv(s, seen):
+        s.recv(64)
+        op = b"\x0a\x01\x00\x04\x00\x04\x00"
+        body = b"\x02\x01\x01\x78" + bytes([len(op)]) + op
+        s.sendall(b"\x30\x84" + len(body).to_bytes(4, "big") + body)
+    r, _, _ = run_pair(srv, "ldap")
+    assert r["recognized"] and r["starttls"]
+    notice = b"\x02\x01\x00\x78\x07\x0a\x01\x34\x04\x00\x04\x00"     # messageID 0, unavailable
+    assert st.ldap_result_code(notice) is None
+
+
+def test_negotiate_restores_socket_timeout():
+    def srv(s, seen):
+        rl = _lines(s)
+        s.sendall(b"+OK x\r\n")
+        rl()
+        s.sendall(b"+OK\r\nSTLS\r\n.\r\n")
+        rl()
+    a, b = socket.socketpair()
+    a.settimeout(4.0)
+    t = threading.Thread(target=lambda: srv(b, []), daemon=True)
+    t.start()
+    st.negotiate(a, "pop3")
+    assert a.gettimeout() == 4.0
+    t.join(3)
+    a.close()
+    b.close()
+
+
+def test_listening_prefers_the_reachable_listener(ctx, monkeypatch):
+    monkeypatch.setattr(type(ctx), "have", staticmethod(lambda tool: tool == "ss"))
+    monkeypatch.setattr(ctx, "run", lambda *a, **k:
+                        'LISTEN 0 100 127.0.0.1:25 0.0.0.0:* users:(("master",pid=1,fd=1))\n'
+                        'LISTEN 0 100 192.168.1.5:25 0.0.0.0:* users:(("master",pid=1,fd=2))\n')
+    res = runtime.listening(ctx)
+    assert len(res) == 1 and res[0]["addr"] == "192.168.1.5" and res[0]["public"]

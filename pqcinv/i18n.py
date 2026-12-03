@@ -259,6 +259,10 @@ EN = {
         "PQ hybrid support not testable (openssl not installed)",
     "PQ-Hybrid-Unterstuetzung nicht pruefbar (Handshake per Python-ssl)":
         "PQ hybrid support not testable (handshake via Python ssl)",
+    "Gruppe nicht ermittelbar (Python-ssl): lokale TLS-Bibliothek ohne ML-KEM, Schluesselaustausch daher klassisch":
+        "group not determinable (Python ssl): local TLS library without ML-KEM, so the key exchange is classical",
+    "Gruppe nicht ermittelbar (Python-ssl): Schluesselaustausch unbekannt":
+        "group not determinable (Python ssl): key exchange unknown",
     "Nicht gepruefte Dienste: Adresse gehoert nicht zu diesem Host (nicht-lokal gebunden, z. B. virtuelle HA-IP) - kein Handshake, damit kein fremder Host kontaktiert wird: %s":
         "Services not probed: address does not belong to this host (non-local bind, e.g. an HA virtual IP) - no handshake, so that no other host is contacted: %s",
     "Dienst ohne Verschluesselung an erreichbarer Adresse (kein STARTTLS)":

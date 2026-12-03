@@ -213,7 +213,7 @@ def _ber_len(c):
     if n < 0x80:
         return n
     k = n & 0x7F
-    if not 1 <= k <= 3:
+    if not 1 <= k <= 4:                                # 4-byte long form: Active Directory/Samba encoders
         raise ValueError("BER length")
     return int.from_bytes(c.exact(k), "big")
 
@@ -236,8 +236,8 @@ def ldap_starttls_request(msgid=1):
 
 def ldap_result_code(msg):
     """resultCode of an LDAP ExtendedResponse (BER body of the LDAPMessage SEQUENCE), None if it is not one."""
-    tag, _, i = _ber_tlv(msg, 0)                       # messageID
-    if tag != 0x02:
+    tag, mid, i = _ber_tlv(msg, 0)                     # messageID
+    if tag != 0x02 or mid != b"\x01":                 # 0 = Notice of Disconnection, not our answer
         return None
     tag, op, _ = _ber_tlv(msg, i)
     if tag != 0x78:                                    # [APPLICATION 24] ExtendedResponse
@@ -321,6 +321,11 @@ def negotiate(sock, proto, upgrade=False):
     except (OSError, EOFError, ValueError, IndexError, struct.error) as ex:
         c.log.append("!: %s" % ex)
         r = _result(proto)
+    finally:
+        try:
+            sock.settimeout(c.timeout)       # the deadline shortened it; the TLS handshake gets its own budget
+        except OSError:
+            pass
     return r, c.log
 
 

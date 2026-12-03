@@ -4,6 +4,7 @@ Es werden nur Verbindungen zum eigenen Host aufgebaut; mit --no-probe abschaltba
 """
 import os
 import re
+import ssl
 
 from .configs import _proto
 from .software import lib_family
@@ -97,6 +98,12 @@ def listening(ctx):
         if r["port"] not in seen:
             seen.add(r["port"])
             uniq.append(r)
+        elif r["public"]:
+            # same port on loopback and on a reachable address: keep the reachable listener, its finding
+            # decides the priority (0012: an unencrypted public service must not be hidden behind 127.0.0.1)
+            i = next(i for i, u in enumerate(uniq) if u["port"] == r["port"])
+            if not uniq[i]["public"]:
+                uniq[i] = r
     return uniq
 
 
@@ -179,6 +186,15 @@ def _tls_asset(ctx, name, svc, info, pq, **extra):
                kex=kex, auth=[x for x in (info.get("peer_sig"),) if x], suites=[info["suite"]] if info.get("suite") else [],
                exposed=svc["public"], extra=dict({k: v for k, v in info.items() if k != "pem"}, port=svc["port"],
                                                  pq_hybrid_accepted=pq, source="Live-Handshake", **extra))
+    if a and info.get("group_unknown"):
+        if info.get("group_inferred"):
+            a["flags"].append("Gruppe nicht ermittelbar (Python-ssl): lokale TLS-Bibliothek ohne ML-KEM, "
+                              "Schluesselaustausch daher klassisch")
+        else:
+            a["flags"].append("Gruppe nicht ermittelbar (Python-ssl): Schluesselaustausch unbekannt")
+            a["kex_status"] = "unknown"
+            if a.get("status") == "safe":
+                a["status"] = "unknown"
     if a and pq:
         a["flags"].append("akzeptiert X25519MLKEM768 (PQ-Hybrid), wenn vom Client angeboten")
         a["kex_status"] = "hybrid"
@@ -252,8 +268,14 @@ def _python_starttls(ctx, st, host, port, proto):
     if info.get("pem"):
         _inventory_cert(ctx, info["pem"], host if ":" not in host else "[%s]" % host, port)
     if not info["group"]:
+        # ssl exposes no group before Python 3.15. A library without ML-KEM (OpenSSL < 3.5) can only have
+        # negotiated a classical group, so the entry must not rank as "safe" from its AES/SHA suite alone.
         info["group_unknown"] = True
+        if getattr(ssl, "OPENSSL_VERSION_INFO", (0,)) < (3, 5):
+            info["group"] = "ECDH"
+            info["group_inferred"] = "classical (local TLS library without ML-KEM)"
     return info, None
+
 
 
 def scan_runtime(ctx):
