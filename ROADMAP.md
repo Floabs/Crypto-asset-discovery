@@ -36,7 +36,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | Slice | Status | Capability | Evidence | Why now |
 |---|---|---|---|---|
 | 0005-report-i18n | Planned | inventory-output | | English report next to German; language switch `--lang` |
-| 0006-cbom-diff | Planned | inventory-output | | Compare two scans: what migrated, what is new, regression detection |
+| 0006-cbom-diff | In flight | inventory-output | `openspec/changes/0006-cbom-diff/` | Compare two scans: what migrated, what is new, regression detection |
 | 0007-sarif-html-output | Planned | inventory-output | | SARIF for code-scanning dashboards, single-file HTML report |
 
 ## Phase 3 - Coverage
