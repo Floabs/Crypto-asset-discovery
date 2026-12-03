@@ -11,7 +11,9 @@ import time
 from . import __version__
 from .core import Context
 from .i18n import DEFAULT_LANG, LANGS, Translator
+from .html_report import build_html
 from .output import build_cbom, build_report, prioritize, summary, write_csv
+from .sarif import SARIF_RESULT_LIMIT, build_sarif
 from .scanners import configs, keys, runtime, secrets, software
 
 MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
@@ -190,21 +192,31 @@ def main(argv=None):
     prioritize(ctx)
     cbom = build_cbom(ctx)
     cbom_name = "cbom.cdx.json"
-    with open(os.path.join(ctx.out, cbom_name), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, cbom_name), "w", encoding="utf-8", errors="replace") as f:
         json.dump(cbom, f, indent=2, ensure_ascii=False, default=sorted)
-    with open(os.path.join(ctx.out, "report.md"), "w", encoding="utf-8") as f:
-        f.write(build_report(ctx, cbom_name))
+    report_md = build_report(ctx, cbom_name)
+    with open(os.path.join(ctx.out, "report.md"), "w", encoding="utf-8", errors="replace") as f:
+        f.write(report_md)
+    with open(os.path.join(ctx.out, "report.html"), "w", encoding="utf-8", errors="replace") as f:
+        f.write(build_html(ctx, report_md))
+    with open(os.path.join(ctx.out, "findings.sarif"), "w", encoding="utf-8", errors="replace") as f:
+        sarif_log = build_sarif(ctx)
+        json.dump(sarif_log, f, indent=2, ensure_ascii=False)
     write_csv(ctx, os.path.join(ctx.out, "findings.csv"))
     s = summary(ctx)
-    with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8", errors="replace") as f:
         json.dump(dict(s, host=ctx.inv.system.get("hostname", host), seconds=round(time.time() - t0)), f,
                   indent=2, ensure_ascii=False)
     ctx.cleanup()
     print(t("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken", time.time() - t0, s["assets"],
             s["algorithms"], s["libraries"]))
     print(t("  Prioritaeten: %s", ", ".join("%s=%d" % (t.text(k), v) for k, v in s["by_priority"].items())))
-    print("  CBOM:   %s\n  Report: %s\n  CSV:    %s" % (os.path.join(ctx.out, cbom_name),
-                                                       os.path.join(ctx.out, "report.md"),
-                                                       os.path.join(ctx.out, "findings.csv")))
+    n_sarif = len(sarif_log["runs"][0]["results"])
+    if n_sarif > SARIF_RESULT_LIMIT:
+        print(t("  Hinweis: findings.sarif enthaelt %d Ergebnisse; GitHub Code Scanning nimmt hoechstens %d je Lauf an "
+                "(z. B. mit --skip binaries oder ohne Test-/Beispielmaterial filtern).", n_sarif, SARIF_RESULT_LIMIT))
+    for label, name in (("CBOM:  ", cbom_name), ("Report:", "report.md"), ("HTML:  ", "report.html"),
+                        ("SARIF: ", "findings.sarif"), ("CSV:   ", "findings.csv")):
+        print("  %s %s" % (label, os.path.join(ctx.out, name)))
     # Exit-Code fuer CI/Automatisierung: 2 = P1-Funde vorhanden
     return 2 if any(a.get("priority") == 1 for a in ctx.inv.assets) else 0

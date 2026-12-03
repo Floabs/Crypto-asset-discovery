@@ -106,6 +106,9 @@ Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung un
 ├── cbom.cdx.json     CycloneDX 1.6 CBOM (validiert gegen das offizielle Schema)
 ├── report.md         Report: Zusammenfassung, Prioritäten, Verfahren, Bibliotheken, Binaries,
 │                     Protokolle, Zertifikate, Schlüssel, Secrets, Methodik
+├── report.html       derselbe Report als eine HTML-Datei, plus filter- und sortierbare Tabelle aller
+│                     Fundstellen (lädt nichts nach, funktioniert offline, druckbar)
+├── findings.sarif    SARIF 2.1.0 für Code-Scanning-/Schwachstellen-Dashboards (P1-P4 als Ergebnisse)
 ├── findings.csv      alle Fundstellen (Excel, ;-getrennt), sortiert nach Priorität
 ├── summary.json      Kennzahlen (für Dashboards / Vergleich mehrerer Hosts)
 ├── commands.log      jeder ausgeführte Befehl (Nachvollziehbarkeit / Audit)
@@ -119,6 +122,26 @@ CBOM-Struktur: Verfahren als `cryptographic-asset` (`assetType: algorithm`, mit 
 Schlüssel (`related-crypto-material`), Protokolle (`protocol`, mit `cipherSuites`), Bibliotheken (`library` mit
 `purl`), Binaries (`application`). `dependencies` verknüpft Bibliotheken (`provides`) und Fundstellen (`dependsOn`)
 mit den Verfahren; Fundorte stehen in `evidence.occurrences`, Einstufung in `properties` (`pqc:*`).
+
+SARIF: ein Ergebnis je Fundstelle mit Priorität P1-P4 (Level `error` für P1/P2, `warning` für P3, `note` für
+P4), eine Regel je Prioritätsbegründung mit stabiler ID (`pqc/world-readable-private-key`,
+`pqc/classical-kex-exposed` …) und `security-severity`, Pfade relativ zu `HOSTROOT` (= `file:///` des gescannten
+Hosts), stabile `partialFingerprints`. Secrets erscheinen nur mit Datei und Zeile, ohne Ausschnitt oder Hinweis.
+Texte folgen `--lang`, IDs und Fingerprints nicht. Hochladen in GitHub Code Scanning, z. B. aus einem Workflow:
+
+```yaml
+- uses: github/codeql-action/upload-sarif@v4   # aktuelle Hauptversion, am besten per Commit-SHA gepinnt
+  with:
+    sarif_file: pqc-inventory-out/findings.sarif
+    category: pqc-inventory-<host>
+```
+
+oder per `gh api repos/OWNER/REPO/code-scanning/sarifs -f commit_sha=… -f ref=refs/heads/main -f sarif="$(gzip -c
+findings.sarif | base64 -w0)"`. Andere Werkzeuge (DefectDojo, SonarQube, VS Code SARIF Viewer) lesen die Datei direkt.
+Grenzen von GitHub Code Scanning: höchstens 25.000 Ergebnisse je Lauf (die Konsole warnt darüber) und 10 MB
+gzip-komprimiert; GitHub zeigt nur Ergebnisse mit Datei an, Fundstellen ohne Datei (Live-Handshakes, System-Policy)
+stehen als `logicalLocations` in der Datei und vollständig in `report.html`. GitHub berechnet eigene Fingerprints aus
+dem Dateiinhalt; `pqcInventoryFinding/v1` dient anderen Werkzeugen und `pqc-inventory diff`-artigen Vergleichen.
 
 ## Scans vergleichen
 
@@ -152,7 +175,7 @@ pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--s
 - `--full`: Schlüssel und Secrets im ganzen Dateisystem suchen (Standard: /etc, /home, /root, /opt, /srv, /var/lib, /var/www, /usr/local, CA-Stores)
 - `--fast`: Binary-Scan nur Linkage, ohne Konstanten-Suche (spart Zeit auf großen Systemen)
 - `--no-probe`: keine Handshakes gegen lokale Dienste
-- `--lang en`: Report, CSV-Werte, Konsole und `--help` auf Englisch (Standard: `de`, unabhängig von `LANG`).
+- `--lang en`: Report (`report.md`, `report.html`), SARIF-Texte, CSV-Werte, Konsole und `--help` auf Englisch (Standard: `de`, unabhängig von `LANG`).
   `cbom.cdx.json` und `summary.json` sind sprachneutral und für beide Sprachen identisch, Scans bleiben also
   vergleichbar. English: `pqc-inventory --lang en --help`.
 

@@ -653,6 +653,38 @@ UI = {
     "laufender Host": "running host",
     "entpacktes Image / Root-Dateisystem (offline, nicht ausgefuehrt)":
         "unpacked image / root file system (offline, not run)",
+
+    # ------------------------------------------------------------------ findings.sarif (sarif.py)
+    "Sonstiger Befund": "Other finding",
+    "Migrationsprioritaet %s: %s": "Migration priority %s: %s",
+    ". Empfehlung: %s": ". Recommendation: %s",
+    "Einstufung, Prioritaet und Empfehlung je Verfahren stehen in report.md (Abschnitte 2 und 3) und in der CBOM.":
+        "Classification, priority and recommendation per algorithm are in report.md (sections 2 and 3) and in the "
+        "CBOM.",
+    "Dateisystem des gescannten Hosts %s": "File system of the scanned host %s",
+    "  Hinweis: findings.sarif enthaelt %d Ergebnisse; GitHub Code Scanning nimmt hoechstens %d je Lauf an (z. B. mit "
+    "--skip binaries oder ohne Test-/Beispielmaterial filtern).":
+        "  Note: findings.sarif has %d results; GitHub code scanning accepts at most %d per run (filter, e.g. with "
+        "--skip binaries or without test/sample material).",
+
+    # ------------------------------------------------------------------ report.html (html_report.py)
+    "Krypto-Inventar (CBOM) – %s": "Crypto inventory (CBOM) – %s",
+    "Inhalt": "Contents",
+    "Alle Fundstellen": "All findings",
+    "Jede Fundstelle des Scans (wie findings.csv); filtern nach Prioritaet oder Text, sortieren per Klick auf die "
+    "Spaltenueberschrift.":
+        "Every finding of the scan (as in findings.csv); filter by priority or text, sort by clicking a column "
+        "heading.",
+    "alle": "all",
+    "Suche": "Search",
+    "%s von %s Fundstellen angezeigt": "%s of %s findings shown",
+    "Name": "Name",
+    "Algorithmen": "Algorithms",
+    "Begruendung": "Reason",
+    "Erstellt von pqc-inventory %s. Maschinenlesbar: cbom.cdx.json (CycloneDX 1.6), findings.sarif (SARIF 2.1.0), "
+    "findings.csv, summary.json.":
+        "Created by pqc-inventory %s. Machine-readable: cbom.cdx.json (CycloneDX 1.6), findings.sarif (SARIF 2.1.0), "
+        "findings.csv, summary.json.",
 }
 
 

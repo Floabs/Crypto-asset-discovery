@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Distribution E2E tests: one fresh container per distribution, run in parallel.
 # Each container runs install.sh, scans itself (root + unprivileged), checks the results,
-# and the host validates every CBOM against the CycloneDX 1.6 schema. Afterwards the container's
+# and the host validates every CBOM against the CycloneDX 1.6 schema and every
+# SARIF file against SARIF 2.1.0. Afterwards the container's
 # file system is exported and scanned offline from the host with --root (change 0008), with
 # symlinks that point at a bait file on the host; the same checks run on that image scan.
 #
@@ -53,7 +54,8 @@ image_scan() {  # name container family pkgdb purl -- export the container, scan
   rc=$?
   if [[ $rc -eq 0 || $rc -eq 2 ]]; then
     python3 "$HERE/check_scan.py" "$dir/image" "$3" "$4" "$5" --image "$dir/host-bait.txt" &&
-      python3 "$HERE/validate_cbom.py" "$dir/image/scan/cbom.cdx.json"
+      python3 "$HERE/validate_cbom.py" "$dir/image/scan/cbom.cdx.json" &&
+      python3 "$HERE/validate_sarif.py" "$dir/image/scan/findings.sarif"
     rc=$?
   else
     echo "FAIL pqc-inventory --root exited with $rc"
@@ -73,6 +75,7 @@ one() {  # name image family pkgdb purl
   rc=$?
   if [[ $rc -eq 0 && -f "$dir/scan/cbom.cdx.json" ]]; then
     python3 "$HERE/validate_cbom.py" "$dir/scan/cbom.cdx.json" >> "$dir/log.txt" 2>&1 || rc=1
+    python3 "$HERE/validate_sarif.py" "$dir"/scan*/findings.sarif >> "$dir/log.txt" 2>&1 || rc=1
   fi
   if [[ $rc -eq 0 && "${PQC_E2E_IMAGE:-1}" != 0 ]]; then
     image_scan "$name" "$cname" "$3" "$4" "$5" >> "$dir/log.txt" 2>&1 || rc=1

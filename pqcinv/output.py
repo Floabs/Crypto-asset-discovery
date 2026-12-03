@@ -355,9 +355,17 @@ def summary(ctx):
 
 
 # --------------------------------------------------------------------- Report
+# every character str.splitlines() breaks on: a host value (file name, CN, note) must never start a new Markdown line
+LINE_BREAKS = re.compile("[\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def one_line(x):
+    return LINE_BREAKS.sub(" ", str("" if x is None else x))
+
+
 def _t(rows, header):
     def esc(x):
-        return str("" if x is None else x).replace("|", "\\|").replace("\n", " ")
+        return one_line(x).replace("|", "\\|")
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(esc(c) for c in r) + " |" for r in rows]
     return "\n".join(out)
@@ -383,7 +391,7 @@ def prio_label(p, t=None):
     return (t or Translator()).text(PRIO_DE.get(p, ""))
 
 
-GENERATED_NAMES = ("protocol", "config")   # asset names the scanners compose; others are host identifiers
+GENERATED_NAMES = ("protocol", "config", "secret")   # names the scanners compose (secret: rule name); others are host identifiers
 
 
 def asset_name(a, t):
@@ -601,7 +609,7 @@ def build_report(ctx, cbom_name):
     if tools:
         L.append(t("- Eingesetzte Werkzeuge: %s", ", ".join("%s (%s)" % (k, tx(v)) for k, v in sorted(tools.items()))))
     for n in ctx.notes:
-        L.append("- " + tx(n))
+        L.append("- " + one_line(tx(n)))
     L.append(t("\n### Einstufung\n"))
     L.append(_t([(st("broken"), t("Bereits klassisch unsicher/abgekuendigt (MD5, SHA-1-Signaturen, RC4, DES/3DES, DSA, "
                                   "RSA < 2048, DH < 2048).")),
@@ -670,7 +678,7 @@ def write_csv(ctx, path):
     t = translator(ctx)
     cols = ["priority", "status", "kind", "name", "path", "algorithms", "key_algorithm", "key_bits", "signature_algorithm",
             "not_after", "package", "used_by", "flags", "priority_reason", "pq_basis"]
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    with open(path, "w", newline="", encoding="utf-8", errors="replace") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(cols)
         for a in sorted(ctx.inv.assets, key=lambda a: (a.get("priority") or 9, a["kind"])):
