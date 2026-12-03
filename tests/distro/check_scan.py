@@ -43,7 +43,8 @@ check("libraries mapped to %s packages (purl pkg:%s/...)" % (PKGDB, PURL), len(o
 check("package versions resolved", all(c.get("version") for c in owned) and bool(owned))
 ossl = [c for c in libs if c["name"].startswith("OpenSSL")]
 check("OpenSSL library owned by a package", any(c.get("purl") for c in ossl),
-      "OpenSSL components: %s" % [(c["name"], c.get("purl")) for c in ossl])
+      "OpenSSL components: %s" % [(c["name"], c.get("purl"), [o["location"] for o in
+                                   c.get("evidence", {}).get("occurrences", [])]) for c in ossl])
 
 algos = {c["name"] for c in cbom["components"] if c["type"] == "cryptographic-asset"
          and c.get("cryptoProperties", {}).get("assetType") == "algorithm"}
