@@ -17,6 +17,8 @@ WHY_LATTICE_LEVEL = ("gitterbasierte PQC unter hoechster Stufe - Reserve wegen G
                      "ML-KEM-1024/ML-DSA-87 bzw. Krypto-Agilitaet einplanen")
 WHY_LATTICE_LONGLIVED = ("langlebige Signatur nur gitterbasiert - fuer Vertrauensanker/Firmware hashbasierte "
                          "Alternative (SLH-DSA, LMS/XMSS) bzw. Hybrid mit anderer Basis pruefen")
+WHY_PLAINTEXT_EXPOSED = "Dienst ohne Verschluesselung an erreichbarer Adresse (kein STARTTLS)"
+WHY_PLAINTEXT_LOCAL = "Dienst ohne Verschluesselung, nur lokal erreichbar (kein STARTTLS)"
 
 
 def pq_bases(cl):
@@ -65,6 +67,9 @@ def prioritize(ctx):
             p, why = (4, "Secret in Test-/Beispieldatei") if a.get("test_material") else (2, "Secret im Klartext, weltlesbar") if ww else (3, "Secret im Klartext")
         elif any("weltlesbar" in f for f in flags):
             p, why = 1, "privater Schluessel fuer alle Benutzer lesbar"
+        elif k == "protocol" and a.get("unencrypted"):
+            # live probe (0012): the service speaks its protocol but offers no STARTTLS
+            p, why = (1, WHY_PLAINTEXT_EXPOSED) if a.get("exposed") else (4, WHY_PLAINTEXT_LOCAL)
         elif st == "broken":
             exposed = a.get("exposed") or k in ("certificate", "private-key") and a.get("used_by")
             p, why = (1, "klassisch gebrochenes Verfahren in Verwendung") if exposed or k != "protocol" else \
