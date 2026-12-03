@@ -5,6 +5,8 @@
 # SARIF file against SARIF 2.1.0. Afterwards the container's
 # file system is exported and scanned offline from the host with --root (change 0008), with
 # symlinks that point at a bait file on the host; the same checks run on that image scan.
+# Finally the container is committed, written with `docker save` and that archive is scanned with
+# --image (change 0013): layers unpacked into a private temp dir that must be gone afterwards.
 #
 #   tests/distro/run.sh                    # all distributions from distros.tsv
 #   tests/distro/run.sh fedora-41 arch     # a selection
@@ -14,9 +16,10 @@
 #   E2E_DOCKER_ARGS="--network host ..."   # extra docker run arguments (proxy, mirrors, CA mounts)
 #   E2E_PRE="sed -i ... /etc/apt/..."      # shell commands run in the container before install.sh
 #   DOCKER=podman tests/distro/run.sh      # use podman
-#   PQC_E2E_IMAGE=0 tests/distro/run.sh    # skip the exported-image (--root) scan
+#   PQC_E2E_IMAGE=0 tests/distro/run.sh    # skip the exported-image (--root) and image-archive (--image) scans
 #
-# Results: tests/distro/out/<name>/{log.txt,scan/,scan-user/,image/scan/}; exit 1 if any distribution failed.
+# Results: tests/distro/out/<name>/{log.txt,scan/,scan-user/,image/scan/,archive/scan/}; exit 1 if any
+# distribution failed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
@@ -64,6 +67,35 @@ image_scan() {  # name container family pkgdb purl -- export the container, scan
   return $rc
 }
 
+archive_scan() {  # name container family pkgdb purl -- commit + save the container, scan the archive with --image
+  local dir="$OUT/$1" tag="pqcinv-e2e-$1:$$" rc tmpd="$OUT/$1/archive-tmp"
+  rm -rf "$dir/archive" "$tmpd" "$dir/archive.tar"; mkdir -p "$dir/archive" "$tmpd"
+  echo "== image archive scan: $DOCKER commit + $DOCKER save; pqc-inventory --image (0013)"
+  if ! "$DOCKER" commit "$2" "$tag" > /dev/null || ! "$DOCKER" save -o "$dir/archive.tar" "$tag"; then
+    echo "FAIL $DOCKER commit/save"; "$DOCKER" rmi "$tag" > /dev/null 2>&1; return 1
+  fi
+  "$DOCKER" rmi "$tag" > /dev/null 2>&1
+  printf 'PQC-E2E-HOST-BAIT-0013\n' > "$dir/archive-bait.txt"
+  # shellcheck disable=SC2086
+  (cd "$REPO" && TMPDIR="$tmpd" python3 -m pqcinv --image "$dir/archive.tar" -o "$dir/archive/scan" ${PQC_E2E_SCAN_ARGS:-})
+  rc=$?
+  if [[ $rc -eq 0 || $rc -eq 2 ]]; then
+    python3 "$HERE/check_scan.py" "$dir/archive" "$3" "$4" "$5" --image "$dir/archive-bait.txt" image &&
+      python3 "$HERE/validate_cbom.py" "$dir/archive/scan/cbom.cdx.json" &&
+      python3 "$HERE/validate_sarif.py" "$dir/archive/scan/findings.sarif"
+    rc=$?
+    if [[ -n "$(ls -A "$tmpd")" ]]; then
+      echo "FAIL temporary directories left behind: $(ls -A "$tmpd")"; rc=1
+    else
+      echo "ok    no temporary unpack directory left"
+    fi
+  else
+    echo "FAIL pqc-inventory --image exited with $rc"
+  fi
+  rm -rf "$tmpd" "$dir/archive.tar"
+  return $rc
+}
+
 one() {  # name image family pkgdb purl
   local name=$1 image=$2 dir="$OUT/$1" t0=$SECONDS rc cname="pqcinv-e2e-$1-$$"
   rm -rf "$dir"; mkdir -p "$dir"
@@ -79,12 +111,13 @@ one() {  # name image family pkgdb purl
   fi
   if [[ $rc -eq 0 && "${PQC_E2E_IMAGE:-1}" != 0 ]]; then
     image_scan "$name" "$cname" "$3" "$4" "$5" >> "$dir/log.txt" 2>&1 || rc=1
+    archive_scan "$name" "$cname" "$3" "$4" "$5" >> "$dir/log.txt" 2>&1 || rc=1
   fi
   "$DOCKER" rm -f "$cname" > /dev/null 2>&1
   echo "$rc $((SECONDS - t0))" > "$dir/result"
   printf '%-22s %s (%ss)\n' "$name" "$([[ $rc -eq 0 ]] && echo PASS || echo FAIL)" "$((SECONDS - t0))"
 }
-export -f one image_scan
+export -f one image_scan archive_scan
 export HERE REPO OUT DOCKER
 
 mkdir -p "$OUT"

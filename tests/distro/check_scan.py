@@ -1,7 +1,8 @@
 """Assertions on one distribution's scan output (runs inside the container, stdlib only).
 
-Usage: check_scan.py <out-dir> <family> <package-db> <purl-type> [--image <host-bait-file>]
-With --image the scan is an offline --root scan of the exported container (0008), run on the host:
+Usage: check_scan.py <out-dir> <family> <package-db> <purl-type> [--image <host-bait-file> [rootfs|image]]
+With --image the scan is an offline scan run on the host, of the exported container (--root, 0008, scan target
+rootfs) or of its `docker save` archive (--image, 0013, scan target image):
 algorithms come from library symbols instead of `openssl list`, and the bait file that the image's
 symlinks point at must not appear in any output.
 Exit 0 when every check passes; prints one line per check.
@@ -15,6 +16,7 @@ import sys
 OUT, FAMILY, PKGDB, PURL = sys.argv[1:5]
 IMAGE = len(sys.argv) > 6 and sys.argv[5] == "--image"
 BAIT = open(sys.argv[6]).read().strip() if IMAGE else None
+TARGET = sys.argv[7] if IMAGE and len(sys.argv) > 7 else "rootfs"
 SCAN = os.path.join(OUT, "scan")
 failures = []
 
@@ -58,7 +60,10 @@ algos = {c["name"] for c in cbom["components"] if c["type"] == "cryptographic-as
 check("algorithms from %s" % ("library symbols (image)" if IMAGE else "openssl list"),
       any(a.startswith("AES") for a in algos) and any("SHA" in a for a in algos), "%d algorithms" % len(algos))
 if IMAGE:
-    check("scan target is rootfs", props.get("pqcinv:scan-target") == "rootfs", str(props))
+    check("scan target is %s" % TARGET, props.get("pqcinv:scan-target") == TARGET, str(props))
+    if TARGET == "image":
+        check("image provenance recorded", str(props.get("pqcinv:image-digest", "")).startswith("sha256:") and
+              bool(props.get("pqcinv:image-ref")) and bool(props.get("pqcinv:image-platform")), str(props))
     check("kernel of the scanning host not reported", props.get("kernel") == "-", str(props.get("kernel")))
 
 with open(os.path.join(SCAN, "findings.csv"), encoding="utf-8") as f:
