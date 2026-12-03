@@ -37,7 +37,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 |---|---|---|---|---|
 | 0005-report-i18n | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0005-report-i18n/`, PR #7 | English report next to German; language switch `--lang` |
 | 0006-cbom-diff | Planned | inventory-output | | Compare two scans: what migrated, what is new, regression detection |
-| 0007-sarif-html-output | Planned | inventory-output | | SARIF for code-scanning dashboards, single-file HTML report |
+| 0007-sarif-html-output | In flight | inventory-output | `openspec/changes/0007-sarif-html-output/` | SARIF for code-scanning dashboards, single-file HTML report |
 
 ## Phase 3 - Coverage
 
