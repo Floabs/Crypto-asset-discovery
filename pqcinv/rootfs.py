@@ -30,10 +30,9 @@ _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLO
 
 class RootFS:
     def __init__(self, root="/", exclude=()):
-        self.root = os.path.abspath(root or "/")
-        self.live = os.path.realpath(self.root) == "/"
-        if self.live:
-            self.root = "/"
+        # canonical root: exclusions (output/temp dir) and syft paths compare against real paths
+        self.root = os.path.realpath(os.path.abspath(root or "/"))
+        self.live = self.root == "/"
         self._exclude = set()
         self.exclude(*exclude)
         self._names = None
@@ -282,6 +281,7 @@ class RootFS:
         if recursive and head == "**":
             self._glob(base, rest, recursive, out)              # zero directories
             for dp, dns, _ in self.walk(base):
+                dns[:] = [d for d in dns if not d.startswith(".")]      # like glob: no hidden directories
                 for d in dns:
                     self._glob(os.path.join(dp, d), rest, recursive, out)
             return

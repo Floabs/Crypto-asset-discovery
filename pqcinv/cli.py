@@ -52,7 +52,7 @@ def system_info(ctx):
         hn = (fs.read_text("/etc/hostname", limit=4096) or "").strip().splitlines()
         s["hostname"] = hn[0].strip() if hn and hn[0].strip() else os.path.basename(fs.root.rstrip("/"))
         s["kernel"] = "-"
-        s["machine"] = image_machine(fs) or "unbekannt"
+        s["machine"] = image_machine(fs) or "-"
         s["scan_target"] = "rootfs"
     from .pkgdb import family_of, read_os_release
     osr = read_os_release(fs)
@@ -68,7 +68,7 @@ def system_info(ctx):
         arch = (fs.read_text("/etc/apk/arch", limit=256) or "").strip() if ctx.pkgdb.backend == "apk" else ""
         if not arch and ctx.pkgdb.backend == "dpkg":
             arch = DPKG_ARCH.get(s["machine"], "")
-        arch = arch or (s["machine"] if s["machine"] != "unbekannt" else "")
+        arch = arch or (s["machine"] if s["machine"] != "-" else "")
         if ctx.pkgdb.backend == "rpm" and not ctx.have("rpm"):
             ctx.note("Image mit rpm-Datenbank, aber rpm ist auf dem scannenden Host nicht installiert - "
                      "Paketzuordnung entfaellt")

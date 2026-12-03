@@ -149,7 +149,7 @@ PLATFORM = {"x86_64": "x86_64", "amd64": "x86_64", "i386": "x86_32", "i686": "x8
 
 
 def implementation_platform(machine):
-    if not machine or machine in ("unknown", "unbekannt"):
+    if not machine or machine in ("unknown", "unbekannt", "-"):
         return "unknown"
     return PLATFORM.get(machine, "other")
 

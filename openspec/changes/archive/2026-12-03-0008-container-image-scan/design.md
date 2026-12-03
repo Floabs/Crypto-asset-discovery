@@ -88,5 +88,14 @@ naming the scan target. New user-facing strings follow the i18n rules of 0005 wh
   well below the binary scan's cost (see tasks 4.x).
 - TOCTOU on intermediate directories of a tree that changes during the scan is out of scope (unpacked images
   are static and owned by the auditor).
+- Host tools that parse a file (ssh-keygen, openssl, keytool, gpg, klist, readelf) get a private copy in an
+  empty temp directory, never the path inside the image: ssh-keygen also opens `<file>.pub`, sqlite (rpm) writes
+  `-shm`/`-wal` next to the database. The rpm database is copied the same way (security gate finding).
+- Include chains (sshd_config, postgresql.conf, unbound) read each file once and at most 200 files; `read_text`
+  refuses files above 64 MB (sparse files in an image).
+- syft runs with `--base-path <root>`; gitleaks does not follow symlinks. Whether gitleaks opens FIFOs is not
+  verified; its 30-minute timeout bounds the worst case.
+- ELF machine -> architecture covers the common 64-bit platforms; mips/armel variants map coarsely (purl `arch=`
+  only).
 - Root-owned files unpacked by a non-root user can be unreadable; the existing "not root" note is adapted to
   say so in image mode.

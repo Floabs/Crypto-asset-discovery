@@ -132,7 +132,19 @@ def scan_ssh(ctx):
 def scan_ssh_files(ctx):
     """Image-Modus: sshd/ssh werden nicht ausgefuehrt, nur explizite Werte aus den Konfigurationsdateien (0008)."""
     fs = ctx.fs
-    lst = lambda conf, k: [x for v in conf.get(k, []) for x in v.split(",") if x]
+    def lst(conf, k):
+        """Offered algorithms of an explicit list; OpenSSH modifiers: +X/^X add X to the default, -X removes it."""
+        out = []
+        for v in conf.get(k, []):
+            v = v.strip()
+            if v.startswith("-"):
+                continue
+            out += [x for x in v.lstrip("+^").split(",") if x]
+        return out
+
+    def modified(conf, k):
+        return any(v.strip()[:1] in "+-^" for v in conf.get(k, []) if v.strip())
+
     for role, path, name, svc in (("server", "/etc/ssh/sshd_config", "OpenSSH-Server (sshd)", "sshd"),
                                   ("client", "/etc/ssh/ssh_config", "OpenSSH-Client (ssh)", "ssh")):
         if not fs.isfile(path):
@@ -142,6 +154,9 @@ def scan_ssh_files(ctx):
         if txt is not None:
             ctx.save_raw("configs/" + path.strip("/").replace("/", "_"), txt)
         extra = {"source": "%s (nur explizite Werte, Image)" % path}
+        mods = {k: conf[k] for k in ("kexalgorithms", "ciphers", "macs", "hostkeyalgorithms") if modified(conf, k)}
+        if mods:
+            extra["openssh_modifiers"] = mods
         if role == "server":
             extra.update({"hostkeys": conf.get("hostkey", []), "port": conf.get("port", []),
                           "listenaddress": conf.get("listenaddress", []),
@@ -151,6 +166,11 @@ def scan_ssh_files(ctx):
                    ciphers=lst(conf, "ciphers"), macs=lst(conf, "macs"), extra=extra)
         if a is not None and not conf.get("kexalgorithms"):
             a["flags"].append("KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version")
+        elif a is not None and "kexalgorithms" in mods:
+            # +X/-X/^X only change the (unknown) default list: no claim about missing PQ key exchange
+            a["flags"] = [f for f in a["flags"] if not f.startswith(("kein PQ-", "PQ-Hybrid vorhanden"))]
+            a["kex_status"] = ""
+            a["flags"].append("KexAlgorithms aendert nur den OpenSSH-Standard (+/-/^): effektive Liste nicht aufgeloest")
         ctx.note("Image-Scan: %s nicht ausgefuehrt - OpenSSH-Standardwerte nicht aufgeloest, nur explizite Werte aus %s"
                  % ("sshd -T" if role == "server" else "ssh -G", path))
 
@@ -182,6 +202,8 @@ def parse_sshd_config(path, conf=None, fs=None, stop_at=("match",), depth=0, see
                 for inc in fs.glob(pat if pat.startswith("/") else "/etc/ssh/" + pat):
                     parse_sshd_config(inc, conf, fs, stop_at, depth + 1, seen)
         elif k in stop_at:
+            if (k == "host" and p[1].strip() == "*") or (k == "match" and p[1].strip().lower() == "all"):
+                continue          # "Host *" / "Match all" apply globally
             break
         elif k not in conf or k == "hostkey":
             conf.setdefault(k, []).append(p[1])

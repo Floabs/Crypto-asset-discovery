@@ -417,6 +417,8 @@ EN = {
     "sind ggf. nicht sichtbar":
         "Not started as root: files in the image that only root may read (e.g. /etc/shadow, private keys) may not "
         "be visible",
+    "KexAlgorithms aendert nur den OpenSSH-Standard (+/-/^): effektive Liste nicht aufgeloest":
+        "KexAlgorithms only modifies the OpenSSH default (+/-/^): effective list not resolved",
     "KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version":
         "KexAlgorithms not set: OpenSSH default of the installed version",
     "Image-Scan: %s nicht ausgefuehrt - OpenSSH-Standardwerte nicht aufgeloest, nur explizite Werte aus %s":

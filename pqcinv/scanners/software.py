@@ -420,7 +420,7 @@ def scan_binaries(ctx, dirs=None, deep=True):
 
 
 def _inside(path, root):
-    path, root = os.path.abspath(path), os.path.abspath(root)
+    path, root = os.path.realpath(path), os.path.realpath(root)
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 

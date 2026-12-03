@@ -25,9 +25,9 @@
 - [x] 4.2 CBOM metadata `pqcinv:scan-target`, report line; no host root path in CBOM
 - [x] 4.3 E2E unit test: fixture image with planted binaries, escaping symlinks, FIFO, legit in-image symlinks, dpkg DB, passwd; CBOM schema-valid, no marker, no host data
 - [x] 4.4 Distro test: export a real container image per family and scan it with `--root` from the runner
-- [ ] 4.5 Independent review gates (correctness, security, spec compliance) + real image scan
+- [x] 4.5 Independent review gates (correctness, security, spec compliance) + real image scan - 17 findings (spec 3, security 5, correctness 6, minor 3); all real ones fixed with regression tests (rpm DB copy, private tool copies, include budget, size cap, syft --base-path, OpenSSH +/-/^ modifiers, `Host *`, symlinked root exclusion, hidden dirs in `**`, host platform string); ELF arch coarseness and TOCTOU documented in design.md
 
 ## 5. Docs and roadmap
 
 - [x] 5.1 README: `--root` usage with `docker export` / `podman mount`
-- [ ] 5.2 Update the ROADMAP.md row of 0008 (status + evidence)
+- [x] 5.2 Update the ROADMAP.md row of 0008 (status + evidence)

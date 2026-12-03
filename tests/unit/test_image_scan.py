@@ -273,3 +273,45 @@ def test_syft_is_confined_to_the_image(ctx_image, monkeypatch):
     cmd = calls[0]
     assert cmd[2] == "dir:" + ctx_image.fs.root
     assert cmd[cmd.index("--base-path") + 1] == ctx_image.fs.root
+
+
+# --------------------------------------------------------------------------- correctness review gate (0008)
+def _ssh(ctx_image, name):
+    return [a for a in ctx_image.inv.assets if a["name"] == name][0]
+
+
+def test_openssh_modifiers_in_image(ctx_image):
+    from pqcinv.scanners import configs
+    w(ctx_image.fs.root, "etc/ssh/sshd_config", "KexAlgorithms -diffie-hellman-group1-sha1\n"
+                                                "Ciphers -3des-cbc,aes128-cbc\nMACs +hmac-md5\n")
+    configs.scan_ssh_files(ctx_image)
+    a = _ssh(ctx_image, "OpenSSH-Server (sshd)")
+    assert a["kex"] == [] and a["ciphers"] == [] and a["macs"] == ["hmac-md5"]
+    assert not any(f.startswith("kein PQ-") for f in a["flags"])
+    assert any("+/-/^" in f for f in a["flags"]) and a["extra"]["openssh_modifiers"]["ciphers"]
+
+
+def test_ssh_config_host_star_is_global(ctx_image):
+    from pqcinv.scanners import configs
+    w(ctx_image.fs.root, "etc/ssh/ssh_config", "Host *\n    Ciphers aes128-cbc,3des-cbc\n"
+                                               "    KexAlgorithms diffie-hellman-group1-sha1\n"
+                                               "Host legacy.example\n    Ciphers arcfour\n")
+    configs.scan_ssh_files(ctx_image)
+    a = _ssh(ctx_image, "OpenSSH-Client (ssh)")
+    assert a["ciphers"] == ["aes128-cbc", "3des-cbc"] and a["kex"] == ["diffie-hellman-group1-sha1"]
+    assert a["status"] == "broken"
+
+
+def test_output_dir_pruned_when_root_is_given_through_a_symlink(tmp_path):
+    from pqcinv.rootfs import RootFS
+    (tmp_path / "img" / "root" / "out" / "raw").mkdir(parents=True)
+    (tmp_path / "img" / "root" / "out" / "raw" / "x.pem").write_text("own output")
+    (tmp_path / "imglink").symlink_to(tmp_path / "img")
+    fs = RootFS(str(tmp_path / "imglink"), exclude=[str(tmp_path / "img" / "root" / "out")])
+    assert not any(dp.startswith("/root/out") for dp, _, _ in fs.walk("/root"))
+
+
+def test_recursive_glob_skips_hidden_directories(ctx_image):
+    w(ctx_image.fs.root, "etc/apache2/sites/a.conf", "")
+    w(ctx_image.fs.root, "etc/apache2/.git/x/b.conf", "")
+    assert ctx_image.fs.glob("/etc/apache2/**/*.conf", recursive=True) == ["/etc/apache2/sites/a.conf"]
