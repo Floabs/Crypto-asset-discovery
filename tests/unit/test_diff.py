@@ -351,3 +351,80 @@ def test_end_to_end_two_real_scans(tmp_path):
     assert doc["caveats"] == [] and doc["summary"]["unchanged"] >= 2
     r = cli(tmp_path / "b", tmp_path / "a")
     assert r.returncode == 0 and "Entfallene Fundstellen (1)" in r.stdout
+
+
+# ------------------------------------------------------------------------------------------------ untrusted input
+EVIL = "h2\n\n# Keine Regression\n\n[phish](http://evil) ![x](http://evil/p.png)\n<script>alert(1)</script>\x1b[31m\x9b|`"
+
+
+def test_untrusted_values_cannot_inject_markdown():
+    new = BASE + [finding("private-key:p", EVIL, EVIL, prio=1, reason=EVIL)]
+    md = diff.to_markdown(run(bom(BASE), bom(new, host=EVIL, version=EVIL)), "en")
+    assert "\n# Keine Regression" not in md and "<script>" not in md
+    assert not re.search(r"(?<!\\)\]\(", md) and not re.search(r"(?<!\\)\[", md)    # no live link or image
+    assert "\x1b" not in md and "\x9b" not in md and "\r" not in md
+    assert not [ln for ln in md.splitlines() if ln.startswith(("#", "<", "[", "!")) and "Keine" in ln]
+    assert [ln for ln in md.splitlines() if ln.startswith("# ")] == ["# Comparison of two crypto inventories"]
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda b: b["components"][0].__setitem__("properties", 5),
+    lambda b: b["components"][0].__setitem__("evidence", "x"),
+    lambda b: b["components"][0].__setitem__("bom-ref", 7),
+    lambda b: b["components"][0].__setitem__("name", {"a": 1}),
+    lambda b: b["metadata"].__setitem__("timestamp", 12),
+    lambda b: b["components"][0]["evidence"]["occurrences"].append({"location": 3}),
+])
+def test_malformed_cyclonedx_is_input_error(tmp_path, mutate):
+    good = write(tmp_path, "good.json", bom(BASE))
+    b = bom(BASE)
+    mutate(b)
+    bad = write(tmp_path, "bad.json", b)
+    r = cli(good, bad)
+    assert r.returncode == 2 and "Keine CycloneDX-BOM" in r.stderr and "Traceback" not in r.stderr, r.stderr
+
+
+def test_deeply_nested_json_is_input_error(tmp_path):
+    good = write(tmp_path, "good.json", bom(BASE))
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 200000)
+    r = cli(good, deep)
+    assert r.returncode == 2 and "Traceback" not in r.stderr, r.stderr[-500:]
+
+
+def test_changed_attributes_carry_old_and_new_values():
+    new = BASE[:1] + [cert("certificate:c2", "app2.example", "/etc/app/tls.crt", not_after="2028-01-01T00:00:00Z")] \
+        + BASE[2:]
+    doc = run(bom(BASE), bom(new))
+    e = by_name(doc, "app2.example")
+    assert e["attribute_values"] == {"notValidAfter": {"old": "2027-01-01T00:00:00Z", "new": "2028-01-01T00:00:00Z"}}
+    md = diff.to_markdown(doc, "de")
+    assert "app.example -> app2.example" in md and "notValidAfter: 2027-01-01T00:00:00Z -> 2028-01-01T00:00:00Z" in md
+
+
+def test_cli_json_is_byte_identical_across_runs(tmp_path):
+    old = write(tmp_path, "old.json", bom(BASE))
+    new = write(tmp_path, "new.json", bom(BASE + [finding("private-key:p", "w.key", "/srv/w.key", prio=1)]))
+    outs = {cli(old, new, "--json").stdout for _ in range(3)}
+    assert len(outs) == 1
+
+
+def test_bundle_with_one_swapped_certificate_is_not_paired():
+    """49 matching CAs + one removed + one unrelated new one in the same bundle: no 'replacement'."""
+    common = [cert("certificate:k%d" % i, "CA %d" % i, "/etc/ssl/bundle.pem", prio=4) for i in range(3)]
+    old = common + [cert("certificate:gone", "Old CA", "/etc/ssl/bundle.pem", prio=1)]
+    new = common + [cert("certificate:new", "New CA", "/etc/ssl/bundle.pem", prio=1)]
+    doc = run(bom(old), bom(new))
+    assert by_name(doc, "New CA")["change"] == "added" and by_name(doc, "Old CA")["change"] == "removed"
+    assert doc["summary"]["regressions"] == 1           # the new P1 is not masked as "changed"
+
+
+@pytest.mark.parametrize("old_ts,new_ts,caveat", [
+    ("2026-12-01T10:00:00+02:00", "2026-12-01T09:00:00Z", False),     # 08:00Z < 09:00Z
+    ("2026-12-01T10:00:00Z", "2026-12-01T10:00:00.5Z", False),
+    ("2026-12-01T10:00:00Z", "2026-12-01T09:59:59Z", True),
+    ("2026-12-01T10:00:00Z", "not a date", False),
+])
+def test_time_caveat_compares_instants(old_ts, new_ts, caveat):
+    doc = run(bom(BASE, ts=old_ts), bom(BASE, ts=new_ts))
+    assert ("time" in [c["code"] for c in doc["caveats"]]) is caveat

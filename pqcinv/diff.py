@@ -7,6 +7,7 @@ beiden Eingaben: kein Zugriff auf den Host, keine Zeitstempel des Vergleichslauf
 Exit-Codes wie diff(1): 0 = keine Regression, 1 = mindestens eine Regression, 2 = Aufruf- oder Eingabefehler.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -169,7 +170,7 @@ def load(path):
     try:
         with open(path, encoding="utf-8") as fh:
             bom = json.load(fh)
-    except (ValueError, UnicodeDecodeError) as ex:
+    except (ValueError, UnicodeDecodeError, RecursionError) as ex:
         raise InputError("err_json", path, str(ex)[:200])
     except OSError as ex:
         raise InputError("err_json", path, ex.strerror or str(ex))
@@ -289,7 +290,9 @@ def _classify_pair(o, n, match):
         change = "unchanged"
     return {"change": change, "match": match, "kind": n["kind"], "name": n["name"], "location": n["location"] or o["location"],
             "migrated": change == "improved" and o["status"] in NOT_PQ and n["status"] in PQ,
-            "regression": change == "regressed", "attributes": changed, "old": _side(o), "new": _side(n)}
+            "regression": change == "regressed", "attributes": changed,
+            "attribute_values": {k: {"old": o["attrs"].get(k), "new": n["attrs"].get(k)} for k in changed},
+            "old": _side(o), "new": _side(n)}
 
 
 def compare(old, new):
@@ -302,7 +305,11 @@ def compare(old, new):
         entries.append(_classify_pair(of[ref], nf[ref], "ref"))
     gone = {r: of[r] for r in of if r not in nf}
     fresh = {r: nf[r] for r in nf if r not in of}
-    # Stufe 2: eindeutige Paare gleicher Art am gleichen Ort (design.md, Entscheidung 2)
+    # Stufe 2: eindeutige Paare gleicher Art am gleichen Ort (design.md, Entscheidung 2). Eindeutig heisst: der Ort hat
+    # in JEDEM der beiden Scans genau eine Fundstelle dieser Art. Sonst wuerde in einem CA-Buendel, in dem 49 von 50
+    # Zertifikaten per bom-ref zusammenpassen, ein fremdes neues Zertifikat als "Ersatz" des entfallenen gelten - und
+    # damit die Regel "neu mit P1/P2 = Regression" umgehen.
+    occupancy_old, occupancy_new = _occupancy(of), _occupancy(nf)
     by_loc_old, by_loc_new = {}, {}
     for r, f in gone.items():
         if f["location"]:
@@ -311,18 +318,18 @@ def compare(old, new):
         if f["location"]:
             by_loc_new.setdefault((f["kind"], f["location"]), []).append(r)
     for k in sorted(set(by_loc_old) & set(by_loc_new)):
-        if len(by_loc_old[k]) == 1 and len(by_loc_new[k]) == 1:
+        if occupancy_old.get(k) == 1 and occupancy_new.get(k) == 1:
             ro, rn = by_loc_old[k][0], by_loc_new[k][0]
             entries.append(_classify_pair(gone.pop(ro), fresh.pop(rn), "location"))
     for f in gone.values():
         entries.append({"change": "removed", "match": None, "kind": f["kind"], "name": f["name"],
                         "location": f["location"], "migrated": False, "regression": False, "attributes": [],
-                        "old": _side(f), "new": None})
+                        "attribute_values": {}, "old": _side(f), "new": None})
     for f in fresh.values():
         entries.append({"change": "added", "match": None, "kind": f["kind"], "name": f["name"],
                         "location": f["location"], "migrated": False,
                         "regression": f["priority"] in REGRESSION_NEW_PRIORITIES, "attributes": [],
-                        "old": None, "new": _side(f)})
+                        "attribute_values": {}, "old": None, "new": _side(f)})
     unchanged = sum(1 for e in entries if e["change"] == "unchanged")
     entries = [e for e in entries if e["change"] != "unchanged"]
     entries.sort(key=_entry_key)
@@ -362,7 +369,8 @@ def compare(old, new):
         caveats.append({"code": "root", "old": oi["scan_root"], "new": ni["scan_root"]})
     if oi["tool_version"] != ni["tool_version"]:
         caveats.append({"code": "tool", "old": oi["tool_version"], "new": ni["tool_version"]})
-    if oi["timestamp"] and ni["timestamp"] and ni["timestamp"] < oi["timestamp"]:
+    to, tn = _when(oi["timestamp"]), _when(ni["timestamp"])
+    if to and tn and tn < to:
         caveats.append({"code": "time", "old": oi["timestamp"], "new": ni["timestamp"]})
 
     count = {c: sum(1 for e in entries if e["change"] == c) for c in CHANGE_ORDER}
@@ -374,6 +382,34 @@ def compare(old, new):
     return {"format": FORMAT, "format_version": FORMAT_VERSION, "tool_version": __version__,
             "old": oi, "new": ni, "caveats": caveats, "summary": summary,
             "findings": entries, "algorithms": algos, "libraries": libs}
+
+
+def _occupancy(findings):
+    out = {}
+    for f in findings.values():
+        if f["location"]:
+            k = (f["kind"], f["location"])
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+def _when(ts):
+    """ISO-8601-Zeitpunkt (CycloneDX date-time, mit Z oder Offset, optional Sekundenbruchteil) -> UTC; sonst None."""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$", ts or "")
+    if not m:
+        return None
+    try:
+        t = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    if m.group(2):
+        t += datetime.timedelta(seconds=float("0" + m.group(2)))
+    z = m.group(3)
+    if z and z != "Z":
+        sign = 1 if z[0] == "+" else -1
+        hh, mm = int(z[1:3]), int(z[-2:])
+        t -= sign * datetime.timedelta(hours=hh, minutes=mm)
+    return t
 
 
 def _prio_counts(findings):
@@ -418,9 +454,22 @@ class _T:
         return KIND_TEXT[self.lang].get(code, code)
 
 
+_CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 def _esc(x):
-    s = "" if x is None else str(x)
-    return s.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ").replace("`", "'")
+    """Wert aus einer (fremden) CBOM fuer Markdown entschaerfen: eine Zeile, keine Steuerzeichen (Terminal), kein HTML,
+    keine Links/Bilder (ohne "[" kein "![...]"), keine Tabellen-Trenner."""
+    s = _CTRL.sub(" ", "" if x is None else str(x))
+    for a, b in (("\\", "\\\\"), ("|", "\\|"), ("`", "'"), ("<", "&lt;"), ("[", "\\["), ("]", "\\]")):
+        s = s.replace(a, b)
+    return s
+
+
+def _short(v, n=40):
+    if v is None:
+        return "-"
+    return v if len(v) <= n else v[:n - 3] + "..."
 
 
 def _table(header, rows):
@@ -432,6 +481,8 @@ def _table(header, rows):
 def _arrow(a, b):
     if a == b or a is None:            # unveraendert oder neu: nur der aktuelle Wert
         return b
+    if b is None:                      # entfallen: nur der alte Wert (die Spalte "Aenderung" sagt es)
+        return a
     return "%s -> %s" % (a or "-", b or "-")
 
 
@@ -450,7 +501,7 @@ def to_markdown(doc, lang=DEFAULT_LANG):
             a, b = (yn(c["old"]), yn(c["new"])) if c["code"] == "root" else (c["old"] or "-", c["new"] or "-")
             if c["code"] == "time":
                 a, b = b, a
-            L.append("- " + t("cav_" + c["code"], a, b))
+            L.append("- " + t("cav_" + c["code"], _esc(a), _esc(b)))
     L += ["", "## " + t("summary"), "", t("verdict_bad", s["regressions"]) if s["regressions"] else t("verdict_ok"), ""]
     L += _table([t("category"), t("count")], [
         [t("c_regressions"), s["regressions"]], [t("c_migrated"), s["migrated"]], [t("c_improved"), s["improved"]],
@@ -470,6 +521,18 @@ def to_markdown(doc, lang=DEFAULT_LANG):
     def stat(e):
         return _arrow(t.status(side(e["old"], "status")) if e["old"] else None,
                       t.status(side(e["new"], "status")) if e["new"] else None)
+
+    def name(e):
+        return _arrow(side(e["old"], "name"), side(e["new"], "name"))
+
+    def attrs(e):
+        vals = e.get("attribute_values", {})
+        return "; ".join("%s: %s" % (k[4:] if k.startswith("pqc:") else k,
+                                     _arrow(_short(vals.get(k, {}).get("old")), _short(vals.get(k, {}).get("new"))))
+                         for k in e["attributes"])
+
+    def yn_s(v):
+        return {"true": t("yes"), "false": t("no")}.get(v, v)
 
     def how(e):
         return t("m_" + e["match"]) if e["match"] else t("m_new")
@@ -493,7 +556,7 @@ def to_markdown(doc, lang=DEFAULT_LANG):
             L += [t("s_regressions_intro"), ""]
         if shape in ("regression", "pair"):
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("how"), t("reason")],
-                        [[prio(e), stat(e), t.kind(e["kind"]), e["name"], e["location"], how(e),
+                        [[prio(e), stat(e), t.kind(e["kind"]), name(e), e["location"], how(e),
                           side(e["new"], "reason") or ""] for e in rows])
         elif shape == "added":
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("reason")],
@@ -505,8 +568,8 @@ def to_markdown(doc, lang=DEFAULT_LANG):
                           e["location"], e["old"]["reason"]] for e in rows])
         else:
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("how"), t("attributes")],
-                        [[prio(e), stat(e), t.kind(e["kind"]), e["name"], e["location"], how(e),
-                          ", ".join(e["attributes"])] for e in rows])
+                        [[prio(e), stat(e), t.kind(e["kind"]), name(e), e["location"], how(e), attrs(e)]
+                         for e in rows])
     if doc["algorithms"]:
         L += ["", "## %s (%d)" % (t("s_algorithms"), len(doc["algorithms"])), ""]
         L += _table([t("change"), t("name"), t("status"), t("basis")],
@@ -518,7 +581,7 @@ def to_markdown(doc, lang=DEFAULT_LANG):
         L += ["", "## %s (%d)" % (t("s_libraries"), len(doc["libraries"])), ""]
         L += _table([t("change"), t("name"), t("version"), t("pqc_capable"), t("status")],
                     [[t("a_" + a["change"]), a["name"], _arrow(side(a["old"], "version"), side(a["new"], "version")),
-                      _arrow(side(a["old"], "pqc_capable"), side(a["new"], "pqc_capable")),
+                      _arrow(yn_s(side(a["old"], "pqc_capable")), yn_s(side(a["new"], "pqc_capable"))),
                       _arrow(t.status(a["old"]["status"]) if a["old"] and a["old"]["status"] else None,
                              t.status(a["new"]["status"]) if a["new"] and a["new"]["status"] else None)]
                      for a in doc["libraries"]])
@@ -547,17 +610,31 @@ def build_parser(t):
     return ap
 
 
+def _extract_checked(path, bom):
+    """extract() mit Typpruefung: eine formal kaputte BOM ist ein Eingabefehler (Exit 2), nie ein Absturz (Exit 1 =
+    Regression). Danach haben alle verglichenen Werte die erwarteten Typen (Zeichenketten bzw. None)."""
+    try:
+        info, findings, algorithms, libraries = extract(path, bom)
+        for d in [info] + [x for coll in (findings, algorithms, libraries) for x in coll.values()]:
+            for k, v in d.items():
+                if k not in ("attrs", "priority", "scan_root") and v is not None and not isinstance(v, str):
+                    raise TypeError(k)
+        return info, findings, algorithms, libraries
+    except (TypeError, AttributeError, KeyError, ValueError, RecursionError):
+        raise InputError("err_notcdx", path)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser(_T(_requested_lang(argv))).parse_args(argv)      # Aufruffehler: argparse, Exit-Code 2
     t = _T(args.lang)
     try:
-        old = extract(*load(args.old))
-        new = extract(*load(args.new))
+        old = _extract_checked(*load(args.old))
+        new = _extract_checked(*load(args.new))
+        doc = compare(old, new)
     except InputError as ex:
         sys.stderr.write("pqc-inventory diff: %s\n" % t(*ex.args))
         return EXIT_ERROR
-    doc = compare(old, new)
     rc = EXIT_REGRESSION if doc["summary"]["regressions"] else EXIT_OK
     if args.json:
         sys.stdout.write(to_json(doc))

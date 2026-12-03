@@ -63,4 +63,9 @@ grep -q '"name": "weak.key"' /out/diff/diff.json || { echo "FAIL: weak.key missi
 drc=0; pqc-inventory diff /out/diff-b /out/diff-a --lang en >/out/diff/reverse.md || drc=$?
 [ "$drc" -eq 0 ] && grep -q '^## Removed findings (1)' /out/diff/reverse.md \
   || { echo "FAIL: reverse diff exited $drc or does not list the removed key"; exit 1; }
+if [ -f /out/scan-user/cbom.cdx.json ]; then
+  drc=0; pqc-inventory diff /out/scan /out/scan-user >/out/diff/root-vs-user.md || drc=$?
+  { [ "$drc" -eq 0 ] || [ "$drc" -eq 1 ]; } && grep -q 'Unterschiedliche Rechte (root: ja / nein)' /out/diff/root-vs-user.md \
+    || { echo "FAIL: root vs. unprivileged diff exited $drc or lacks the privileges caveat"; exit 1; }
+fi
 echo "diff checks passed"

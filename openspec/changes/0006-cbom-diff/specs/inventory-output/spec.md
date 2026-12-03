@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Scan comparison
-The tool SHALL provide `pqc-inventory diff OLD NEW`, where OLD and NEW are scan output directories (their cbom.cdx.json) or CycloneDX CBOM files, and SHALL compare the two inventories without scanning the host. Findings SHALL be matched by bom-ref; remaining findings of the same kind at the same first evidence location SHALL be paired as a replacement only when exactly one old and one new finding share that location.
+The tool SHALL provide `pqc-inventory diff OLD NEW`, where OLD and NEW are scan output directories (their cbom.cdx.json) or CycloneDX CBOM files, and SHALL compare the two inventories without scanning the host. Findings SHALL be matched by bom-ref; remaining findings of the same kind at the same first evidence location SHALL be paired as a replacement only when that location holds exactly one finding of that kind in each of the two scans.
 
 #### Scenario: Same scan twice
 - GIVEN one scan output directory
@@ -12,6 +12,11 @@ The tool SHALL provide `pqc-inventory diff OLD NEW`, where OLD and NEW are scan 
 - GIVEN an old scan with an RSA certificate at /etc/app/tls.crt and a new scan with a different ML-DSA certificate at the same path
 - WHEN the scans are compared
 - THEN the certificate is reported as one replaced finding that migrated, not as one removed and one new finding
+
+#### Scenario: Swapped certificate in a bundle
+- GIVEN a bundle file whose other certificates are in both scans, and one certificate was removed and an unrelated P1 certificate was added
+- WHEN the scans are compared
+- THEN the two are reported as removed and new, and the new one is a regression
 
 #### Scenario: Ambiguous location
 - GIVEN two old and two new certificates with different fingerprints in the same bundle file

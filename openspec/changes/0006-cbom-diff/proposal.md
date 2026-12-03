@@ -21,7 +21,7 @@ migration tracker. It is also the prerequisite for fleet scans (0010).
   in a directory (`-o DIR`). `--lang de|en` selects the language of the Markdown; the JSON is language-neutral.
 - Exit codes: 0 no regression, 1 at least one regression, 2 usage or input error (unreadable file, not a CycloneDX
   CBOM). The diff names caveats that make a comparison less meaningful: different host, different privileges,
-  different tool version.
+  different tool version, NEW older than OLD.
 
 ## Capabilities
 
