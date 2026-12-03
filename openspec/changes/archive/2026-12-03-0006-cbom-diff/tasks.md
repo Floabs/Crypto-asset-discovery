@@ -15,4 +15,4 @@
 
 ## 3. Roadmap
 
-- [ ] 3.1 Update the ROADMAP.md row of 0006 (status + evidence)
+- [x] 3.1 Update the ROADMAP.md row of 0006 (status + evidence)
