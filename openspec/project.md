@@ -55,6 +55,8 @@ explainable result they are allowed to run on production systems.
 
 Images and root filesystems: `--root DIR` (0008) scans an unpacked image of any supported family offline,
 independent of the scanning host's family; every file access goes through `pqcinv/rootfs.py` (`ctx.fs`).
+`--image PATH` (0013) unpacks an OCI layout or `docker`/`podman save` archive safely into a private temp
+directory (`pqcinv/ociimage.py`) and then takes the same path; image modes/owners come from a metadata map in `RootFS`.
 
 ## Conventions
 

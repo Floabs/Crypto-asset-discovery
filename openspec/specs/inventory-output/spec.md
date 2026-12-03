@@ -35,12 +35,17 @@ The tool SHALL record every executed command in commands.log and raw tool output
 - THEN the command line appears in commands.log
 
 ### Requirement: Exit codes
-The tool SHALL exit with 2 when any P1 finding exists and 0 otherwise.
+The tool SHALL exit with 2 when any P1 finding exists, with 3 when an `--image` input cannot be scanned (no inventory is written), and 0 otherwise.
 
 #### Scenario: P1
 - GIVEN a world-readable private key
 - WHEN the scan ends
 - THEN the exit code is 2
+
+#### Scenario: Image input not scannable
+- GIVEN an image archive with a tampered layer
+- WHEN pqc-inventory --image runs
+- THEN the exit code is 3 and no output directory is created
 
 ### Requirement: Resilient modules
 A failing module SHALL NOT abort the scan; its error is recorded under raw/errors/ and in the report notes.
@@ -71,7 +76,7 @@ Library components SHALL carry a purl whose type matches the host's package data
 - THEN the OpenSSL component's purl starts with pkg:rpm/fedora/openssl-libs@
 
 ### Requirement: Host platform metadata
-The CBOM's metadata component SHALL record the OS id, the distribution family, the package database and the scan target (`pqcinv:scan-target` = `host` for the running host, `rootfs` for an unpacked image or root filesystem) as properties. The host path of a scanned root SHALL NOT be written to the CBOM.
+The CBOM's metadata component SHALL record the OS id, the distribution family, the package database and the scan target (`pqcinv:scan-target` = `host` for the running host, `rootfs` for an unpacked image or root filesystem, `image` for an image archive or OCI layout) as properties. The host path of a scanned root SHALL NOT be written to the CBOM.
 
 #### Scenario: Alpine host
 - WHEN a scan runs on Alpine
@@ -307,6 +312,13 @@ The text of report.html SHALL follow `--lang` and its element structure SHALL be
 - GIVEN one inventory
 - WHEN report.html is rendered in de and in en
 - THEN both documents have the same sequence of elements and attributes apart from text and the lang attribute
+
+### Requirement: Image provenance metadata
+For an image archive or OCI layout the CBOM's metadata component SHALL record the image reference (`pqcinv:image-ref`), the image digest (`pqcinv:image-digest`: the manifest digest for an OCI layout, the image ID = config digest for a legacy Docker archive) and the platform (`pqcinv:image-platform`) when known, and the report SHALL name the image instead of a directory.
+
+#### Scenario: Image archive provenance
+- WHEN pqc-inventory --image app.tar runs for the image app:1.4 with manifest digest sha256:abc...
+- THEN the metadata component has pqcinv:scan-target=image, pqcinv:image-ref=app:1.4, pqcinv:image-digest=sha256:abc... and pqcinv:image-platform, the report names the image, and no output file contains the temporary unpack directory
 
 ### Requirement: Fleet merge
 The tool SHALL provide `pqc-inventory merge SCAN [SCAN ...]`, where each SCAN is a scan output directory (its cbom.cdx.json), a CycloneDX CBOM file written by pqc-inventory, or a directory whose immediate subdirectories are scan output directories, and SHALL merge the scans into one inventory without scanning the merging host. The result SHALL NOT depend on the order of the arguments.

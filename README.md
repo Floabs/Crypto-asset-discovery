@@ -115,7 +115,7 @@ Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung un
 └── raw/              Rohausgaben aller Werkzeuge
 ```
 
-Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), sonst `0`.
+Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), `3`, wenn ein `--image`-Archiv nicht scanbar ist (beschädigt, manipuliert, mehrdeutig, zu groß), sonst `0`.
 
 CBOM-Struktur: Verfahren als `cryptographic-asset` (`assetType: algorithm`, mit `primitive`,
 `nistQuantumSecurityLevel` …), Zertifikate (`certificate`, mit `signatureAlgorithmRef`/`subjectPublicKeyRef`),
@@ -202,7 +202,7 @@ keine CBOM von pqc-inventory, bereits zusammengeführte Flotten-CBOM, Ausgabever
 pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
               [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
               [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en|auto]
-              [--root DIR]
+              [--root DIR | --image PATH [--image-ref REF] [--platform OS/ARCH] [--image-max-gb N]]
 ```
 
 - `--full`: Schlüssel und Secrets im ganzen Dateisystem suchen (Standard: /etc, /home, /root, /opt, /srv, /var/lib, /var/www, /usr/local, CA-Stores)
@@ -216,6 +216,7 @@ pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--s
   `diff` und `merge`. Die CBOM hängt davon nicht ab.
 
 - `--root DIR`: entpacktes Container-Image oder Root-Dateisystem offline scannen, ohne es zu starten (siehe unten).
+- `--image PATH`: Image-Archiv (`docker save`, `podman save`) oder OCI-Layout direkt scannen (siehe unten).
 
 ## Container-Images und Root-Dateisysteme scannen (`--root`)
 
@@ -240,7 +241,35 @@ pqc-inventory --root ./rootfs -o scan-app-1.4
   auf `/etc/shadow` zeigt auf das `/etc/shadow` *des Images*), `..` verlässt das Image nie, Symlink-Schleifen brechen
   ab, und es werden nur reguläre Dateien geöffnet (keine FIFOs oder Gerätedateien).
 - Images mit rpm-Datenbank brauchen `rpm` auf dem scannenden Host für die Paketzuordnung (sonst Hinweis).
-- Als root scannen, wenn das Image root-only-Dateien enthält und als root entpackt wurde.
+- Als root scannen, wenn das Image root-only-Dateien enthält und als root entpackt wurde (mit `--image` nicht nötig).
+
+## Image-Archive und OCI-Layouts scannen (`--image`)
+
+Ohne Container-Runtime und ohne vorheriges Entpacken: `pqc-inventory` liest das Archiv, prüft alle Digests,
+wendet die Layer samt Whiteouts in ein privates Temp-Verzeichnis an, scannt es wie `--root` und löscht es danach.
+
+```sh
+docker save registry.example.com/app:1.4 -o app.tar     # oder: podman save ... -o app.tar
+pqc-inventory --image app.tar -o scan-app-1.4
+
+skopeo copy docker://registry.example.com/app:1.4 oci:app-layout     # OCI-Layout-Verzeichnis
+pqc-inventory --image app-layout --platform linux/arm64             # Multi-Plattform: Plattform wählen
+pqc-inventory --image both.tar --image-ref db:16                    # Archiv mit mehreren Images
+```
+
+- Eingaben: OCI-Layout (Verzeichnis oder tar, auch gzip), Docker-Archiv (`manifest.json`, alt und ab Docker 25),
+  Podman (`docker-archive`, `oci-archive`, `oci-dir`). Layer: unkomprimiert, gzip, bzip2, xz; zstd mit Python ≥ 3.14
+  oder installiertem `zstd`. Kein Registry-Zugriff (offline): Images vorher mit `docker save`/`skopeo copy` holen.
+- Enthält das Archiv mehrere Images oder Plattformen, bricht der Scan mit Exit-Code 3 ab und listet sie; mit
+  `--image-ref` (Tag, z. B. `app:1.4`, oder Digest-Präfix `sha256:…` wie in `docker images`) und `--platform` wählen.
+- Das Archiv gilt als **nicht vertrauenswürdig**: Namen mit `..` bleiben im Image, Symlinks als Elternverzeichnis
+  werden innerhalb des Images aufgelöst, Hardlinks nur auf Dateien im Image, Gerätedateien und FIFOs werden nie
+  angelegt, setuid-Bits nie auf die Platte geschrieben. Ein falscher Digest stoppt den Scan.
+- Eigentümer, Rechte und Zeitstempel kommen aus dem Archiv, auch **ohne root**: Auf der Platte gehören alle Dateien
+  dem scannenden Benutzer (0600/0700), die Werte des Images führt der Scanner separat.
+- Platzbedarf: die entpackte Größe des Images in `$TMPDIR` (z. B. `TMPDIR=/var/tmp pqc-inventory --image …`);
+  Grenze `--image-max-gb` (Standard 16). Die CBOM trägt `pqcinv:scan-target=image`, `pqcinv:image-ref`,
+  `pqcinv:image-digest` und `pqcinv:image-platform`.
 
 ## Grenzen
 

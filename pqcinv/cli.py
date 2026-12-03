@@ -16,6 +16,7 @@ from .output import build_cbom, build_report, prioritize, summary, write_csv
 from .sarif import SARIF_RESULT_LIMIT, build_sarif
 from .scanners import configs, keys, runtime, secrets, software
 
+EXIT_IMAGE = 3          # --image input not scannable (corrupt, tampered, ambiguous, too large): no inventory written
 MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
 
 
@@ -52,10 +53,12 @@ def system_info(ctx):
     else:
         # an image has no running kernel; hostname and architecture come from its files (0008)
         hn = (fs.read_text("/etc/hostname", limit=4096) or "").strip().splitlines()
-        s["hostname"] = hn[0].strip() if hn and hn[0].strip() else os.path.basename(fs.root.rstrip("/"))
+        img = ctx.image or {}
+        label = img.get("ref") or img.get("source") if img else os.path.basename(fs.root.rstrip("/"))
+        s["hostname"] = hn[0].strip() if hn and hn[0].strip() else label
         s["kernel"] = "-"
-        s["machine"] = image_machine(fs) or "-"
-        s["scan_target"] = "rootfs"
+        s["machine"] = image_machine(fs) or img.get("architecture") or "-"
+        s["scan_target"] = "image" if img else "rootfs"
     from .pkgdb import family_of, read_os_release
     osr = read_os_release(fs)
     # an image never gets the scanning host's platform string (scratch/distroless images have no os-release)
@@ -118,6 +121,16 @@ def build_parser(t):
                     help=t("entpacktes Container-Image / Root-Dateisystem offline scannen (z. B. docker export | "
                            "tar -x), ohne es auszufuehren; Pfade werden innerhalb von DIR aufgeloest "
                            "(Standard: / = dieser Host)"))
+    ap.add_argument("--image", default=None, metavar="PATH",
+                    help=t("Image-Archiv oder OCI-Layout offline scannen (docker save, podman save, skopeo copy "
+                           "oci:/oci-archive:); Layer werden in ein privates Temp-Verzeichnis entpackt, nichts wird "
+                           "ausgefuehrt"))
+    ap.add_argument("--image-ref", default=None, metavar="REF",
+                    help=t("Image im Archiv waehlen, wenn es mehrere enthaelt (Tag oder Digest)"))
+    ap.add_argument("--platform", default=None, metavar="OS/ARCH",
+                    help=t("Plattform eines Multi-Plattform-Images waehlen, z. B. linux/arm64"))
+    ap.add_argument("--image-max-gb", type=int, default=16, metavar="N",
+                    help=t("max. entpackte Groesse des Images in GB (Standard: 16)"))
     ap.add_argument("-m", "--modules", default=",".join(MODULES),
                     help=t("Kommagetrennt: %s (Standard: alle)", ",".join(MODULES)))
     ap.add_argument("--skip", default="", help=t("Module auslassen, z. B. --skip secrets,binaries"))
@@ -150,18 +163,86 @@ def main(argv=None):
     auto = args.lang == AUTO
     args.lang = resolve_lang(args.lang)
     t = Translator(args.lang)
+    if args.image is not None:
+        if os.path.realpath(args.root) != "/":
+            build_parser(t).error(t("--image und --root schliessen sich aus"))
+        if args.image_max_gb < 1:
+            build_parser(t).error(t("--image-max-gb muss mindestens 1 sein"))
+        return _scan_image(args, t)
+    if args.image_ref or args.platform:
+        build_parser(t).error(t("--image-ref und --platform gelten nur mit --image"))
     if not os.path.isdir(args.root):
         build_parser(t).error(t("--root %s ist kein Verzeichnis", args.root))
-    image = os.path.realpath(args.root) != "/"
+    from .ociimage import looks_like_image
+    if os.path.realpath(args.root) != "/" and looks_like_image(args.root):
+        build_parser(t).error(t("--root %s ist ein Image-Archiv/OCI-Layout, kein Root-Dateisystem: --image %s "
+                                "verwenden", args.root, args.root))
+    return _scan(args, t, args.root)
+
+
+def _scan_image(args, t):
+    """--image (0013): unpack into a private temp directory, scan it like --root, always remove it."""
+    import shutil
+    import sys
+    import tempfile
+    import signal
+    from .ociimage import ImageError, unpack
+
+    def _terminate(signum, frame):          # SIGTERM/SIGHUP (timeout, CI cancel): leave through the finally below
+        raise SystemExit(128 + signum)
+    old_handlers = {}
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            try:
+                old_handlers[sig] = signal.signal(sig, _terminate)
+            except (ValueError, OSError):   # not the main thread
+                pass
+    staging = tempfile.mkdtemp(prefix="pqcinv-image-")
+    try:
+        os.chmod(staging, 0o700)
+        rootfs = os.path.join(staging, "rootfs")
+        os.mkdir(rootfs, 0o700)
+        print(t("[pqc-inventory] Entpacke Image %s ...", os.path.basename(os.path.abspath(args.image))), flush=True)
+        try:
+            info, meta, notes = unpack(args.image, rootfs, ref=args.image_ref, platform=args.platform,
+                                       max_bytes=args.image_max_gb * 1024 ** 3, tmpdir=staging)
+        except ImageError as ex:
+            print("pqc-inventory: " + t(ex.msgid, *ex.args_), file=sys.stderr)
+            return EXIT_IMAGE
+        except OSError as ex:
+            print("pqc-inventory: " + t("Image nicht entpackbar: %s", "%s" % (ex.strerror or ex)), file=sys.stderr)
+            return EXIT_IMAGE
+        return _scan(args, t, rootfs, fs_meta=meta, image=info, image_notes=notes)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        for sig, h in old_handlers.items():
+            signal.signal(sig, h)
+
+
+def _safe_label(s):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("._") or "image"
+
+
+def _scan(args, t, root, fs_meta=None, image=None, image_notes=()):
+    image_mode = os.path.realpath(root) != "/"
 
     mods = [m.strip() for m in args.modules.split(",") if m.strip()]
     mods = [m for m in mods if m not in args.skip.split(",")]
-    host = os.path.basename(os.path.abspath(args.root).rstrip("/")) or "rootfs" if image else socket.gethostname()
+    if image:
+        host = _safe_label(image.get("ref") or image.get("source") or "image")
+    else:
+        host = os.path.basename(os.path.abspath(root).rstrip("/")) or "rootfs" if image_mode else socket.gethostname()
     out = args.out or "pqc-inventory-%s-%s" % (host, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     split = lambda s: [p for p in s.split(",") if p] if s else None
-    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not (args.no_probe or image),
-                  lang=args.lang, root=args.root)
+    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not (args.no_probe or image_mode),
+                  lang=args.lang, root=root, fs_meta=fs_meta, image=image)
     if image:
+        ctx.note("Image-Scan von %s (%s, %s, %d Layer): offline entpackt in ein privates Temp-Verzeichnis, nichts aus "
+                 "dem Image wird ausgefuehrt; Pfade sind Pfade im Image" %
+                 (image.get("ref") or "-", image.get("source"), image.get("platform") or "?", image.get("layers", 0)))
+        for n in image_notes:
+            ctx.note(n)
+    elif image_mode:
         ctx.note("Image-Scan von %s: offline, nichts aus dem Image wird ausgefuehrt; Pfade sind Pfade im Image, "
                  "Symlinks werden innerhalb des Images aufgeloest" % ctx.fs.root)
         if not ctx.is_root:

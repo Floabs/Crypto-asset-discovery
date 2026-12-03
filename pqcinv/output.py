@@ -138,6 +138,16 @@ FUNC = {"signature": ["sign", "verify"], "kem": ["encapsulate", "decapsulate"], 
 MODES = ("cbc", "ecb", "ccm", "gcm", "cfb", "ofb", "ctr")
 
 
+def _scan_target(ctx):
+    if getattr(ctx, "image", None):
+        return "image"
+    return "host" if getattr(ctx, "live", True) else "rootfs"
+
+
+def _img(ctx, key):
+    return (getattr(ctx, "image", None) or {}).get(key)
+
+
 def _props(d):
     return [{"name": k, "value": str(v)} for k, v in d.items() if v not in (None, "", [], {}, set())]
 
@@ -361,7 +371,10 @@ def build_cbom(ctx):
                                                 "os:family": inv.system.get("os_family"),
                                                 "os:package-db": inv.system.get("package_db"),
                                                 "scan:root": str(ctx.is_root).lower(),
-                                                "pqcinv:scan-target": "host" if getattr(ctx, "live", True) else "rootfs"})},
+                                                "pqcinv:scan-target": _scan_target(ctx),
+                                                "pqcinv:image-ref": _img(ctx, "ref"),
+                                                "pqcinv:image-digest": _img(ctx, "digest"),
+                                                "pqcinv:image-platform": _img(ctx, "platform")})},
             "properties": _props({"pqc:summary": json.dumps(summary(ctx))})},
         "components": comps,
         "dependencies": [{"ref": "host", "dependsOn": [c["bom-ref"] for c in comps if c["type"] in ("library", "application")]}] + deps,
@@ -447,6 +460,8 @@ def build_report(ctx, cbom_name):
                  (t("Kernel / Architektur"), "%s / %s" % (sysi.get("kernel"), sysi.get("machine"))),
                  (t("Scan-Zeitpunkt (UTC)"), ctx.started.strftime("%Y-%m-%d %H:%M:%S")),
                  (t("Scan-Ziel"), t("laufender Host") if getattr(ctx, "live", True) else
+                  t("Image %s (%s), %s (offline, nicht ausgefuehrt)", _img(ctx, "ref") or "-", _img(ctx, "source"),
+                    _img(ctx, "digest") or "-") if _img(ctx, "source") else
                   t("entpacktes Image / Root-Dateisystem (offline, nicht ausgefuehrt)")),
                  (t("Dauer"), "%d s" % dur),
                  (t("Ausgefuehrt als"), "root" if ctx.is_root else t("Benutzer (eingeschraenkt)")),
@@ -633,6 +648,10 @@ def build_report(ctx, cbom_name):
     if getattr(ctx, "live", True):
         L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste "
                    "auf diesem Host (`--no-probe` schaltet ab)."))
+    elif _img(ctx, "source"):
+        L.append(t("- Image-Scan (`--image`) ist **read-only** und vollstaendig offline: das Archiv wird nur gelesen, "
+                   "die Layer werden in ein privates Temp-Verzeichnis entpackt und danach geloescht, nichts aus dem "
+                   "Image wird ausgefuehrt."))
     else:
         L.append(t("- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus "
                    "dem Image wird ausgefuehrt."))
