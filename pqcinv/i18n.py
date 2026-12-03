@@ -245,6 +245,8 @@ EN = {
     "SSH-Dienst %s": "SSH service %s",
     "%d private Schluessel, %d vertrauenswuerdige Zertifikate": "%d private keys, %d trusted certificates",
     "Beispiel aus Doku": "example from documentation",
+    "Benutzermaterial": "user material",
+    "Benutzer %s": "user %s",
     "Bekannte SSH-Server": "known SSH servers",
     "bekannter SSH-Server": "known SSH server",
     "Gebuendelter CA-Store": "bundled CA store",

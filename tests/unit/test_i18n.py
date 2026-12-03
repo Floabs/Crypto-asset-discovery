@@ -172,7 +172,7 @@ def user_facing_literals():
                             hits += [s for e in n.value.elts for i in idx for s in _tmpl(e.elts[i])]
                         else:
                             hits += _tmpl(n.value)
-                elif isinstance(n, ast.FunctionDef) and n.name == "redact":
+                elif isinstance(n, ast.FunctionDef) and n.name in ("redact", "hint"):   # purpose/user/hint helpers
                     hits += [s for r in ast.walk(n) if isinstance(r, ast.Return) for s in _tmpl(r.value)]
             for s in hits:
                 found.setdefault(s, rel)
@@ -254,6 +254,9 @@ def _ctx(lang):
     inv.add("private-key", "weak.key", path="/srv/weak.key", key_algorithm="RSA-1024", key_bits=1024, format="PEM",
             status="broken", flags=["privater Schluessel weltlesbar!", "unverschluesselt gespeichert", "RSA < 2048 Bit"],
             algorithms=["RSA-1024"], file=f, purpose="SSH-Host-Schluessel", used_by=["sshd (OpenSSH-Server)"])
+    inv.add("certificate", "CN=home", path="/home/anna/c.pem", subject="CN=home", issuer="CN=home",
+            key_algorithm="RSA-2048", signature_algorithm="sha256WithRSAEncryption", fingerprint_sha256="ef",
+            status="vulnerable", algorithms=["RSA-2048"], purpose="Benutzermaterial", used_by=["Benutzer anna"])
     inv.add("public-key", "OpenPGP 1 x", path="/etc/apt/keyring.gpg", key_algorithm="RSA-4096", key_bits=4096,
             format="OpenPGP", role="OpenPGP-%s" % "Hauptschluessel", status="vulnerable", algorithms=["RSA-4096"])
     inv.add("private-key", "x", path="/srv/enc.key", key_algorithm="verschluesselt (Typ ohne Passwort nicht lesbar)",
@@ -278,7 +281,7 @@ def _ctx(lang):
             details="%d private Schluessel, %d vertrauenswuerdige Zertifikate" % (0, 3), status="vulnerable",
             algorithms=["RSA-2048"])
     inv.add("binary", "app", path="/usr/bin/app", detail="eigene/statische Krypto-Implementierung (Kandidat)",
-            constants=["AES"], status="safe", algorithms=["AES-128"])
+            constants=["AES"], linked=["libxcrypt (Passwort-Hashing)"], status="safe", algorithms=["AES-128"])
     inv.add("secret", "Passwort-Zuweisung", path="/srv/.env", line=1, rule="Passwort-Zuweisung",
             hint="abcd...(12 Zeichen)", file=f)
     inv.algo("ML-KEM-768", where="/usr/lib/liboqs.so", source="library")
@@ -322,7 +325,7 @@ def test_english_report_has_no_german_left():
               "0 private keys, 3 trusted certificates", "OpenPGP primary key", "abcd...(12 characters)",
               "libxcrypt (password hashing)", "/etc/wireguard/wg0.conf not readable", "Partial scan scan_vpn failed: boom",
               "classically broken algorithms enabled: RC4", "encrypted (type not readable without password)",
-              "Details (German): `docs/pqc-vertrauenslage.md`"):
+              "Details (German): `docs/pqc-vertrauenslage.md`", "| user anna |"):
         assert s in en, s
 
 

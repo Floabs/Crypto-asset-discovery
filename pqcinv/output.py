@@ -494,7 +494,7 @@ def build_report(ctx, cbom_name):
                sysi.get("elf_scanned", 0)))
     rows = [(a["name"], "`%s`" % a["path"], a.get("package") or "-", tx(a["detail"]),
              ", ".join(a.get("constants", []))[:150], ", ".join(a.get("embedded", []))[:80],
-             ", ".join(a.get("linked", [])), st(a["status"]))
+             t.join(a.get("linked", []), ", "), st(a["status"]))
             for a in sorted(b, key=lambda a: (a.get("priority") or 9, a["path"]))]
     L.append(_t(rows[:300], [t("Binary"), t("Pfad"), t("Paket"), t("Einordnung"), t("Konstanten"), t("eingebettet"),
                              t("linkt"), "Status"]))
