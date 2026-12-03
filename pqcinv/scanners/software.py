@@ -287,10 +287,8 @@ def scan_libraries(ctx):
         for name, d in inv.libraries.items():
             found = set()
             for path in sorted(d["paths"])[:3]:
-                hp = fs.host(path)
-                if not hp:
-                    continue
-                o = ctx.run(["readelf", "--dyn-syms", "-W", hp], record=True, timeout=60)
+                with fs.tool_file(path, ctx.tmp) as hp:
+                    o = ctx.run(["readelf", "--dyn-syms", "-W", hp], record=True, timeout=60) if hp else ""
                 for line in o.splitlines():
                     parts = line.split()
                     if len(parts) < 8 or parts[6] == "UND":
@@ -445,13 +443,15 @@ def scan_syft(ctx):
     if ctx.live:
         target, pre = "dir:/", "/"
         own = [ctx.out]
+        base = []
     else:
         # image: syft resolves the tree itself; excludes are relative to the scanned directory
         target, pre = "dir:" + ctx.fs.root, "./"
+        base = ["--base-path", ctx.fs.root]       # syft: never follow links above the image root
         own = [ctx.fs.guest(ctx.out)[1:] if _inside(ctx.out, ctx.fs.root) else None]
     excl = [pre + d + "/**" for d in ("proc", "sys", "dev", "run", "tmp")]
     excl += [(o if ctx.live else "./" + o) + "/**" for o in own if o]
-    args = ["syft", "scan", target, "-q", "-o", "cyclonedx-json=" + path]
+    args = ["syft", "scan", target, "-q", "-o", "cyclonedx-json=" + path] + base
     for e in excl:
         args += ["--exclude", e]
     ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})

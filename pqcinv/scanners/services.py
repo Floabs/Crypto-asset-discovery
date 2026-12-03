@@ -26,6 +26,7 @@ from ..classify import classify, worst
 from .configs import _proto
 
 MAX_READ = 2 * 1024 * 1024
+MAX_INCLUDES = 200      # files per include tree (postgresql.conf, my.cnf, named.conf, sshd_config)
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "ip6-localhost", "127.0.1.1"}
 TLS_OLD = re.compile(r"^(?:SSLv\d|TLSv?1(?:\.[01])?|TLS1[01]|VersionTLS1[01]|1\.[01])$", re.I)
 SECRET_KEY = (r"(?:pass(?:word|wd|phrase)?|secret|token|psk|key[-_]?data|private[-_]?key|api[-_]?key|"
@@ -233,11 +234,17 @@ PG_CONF = ("etc/postgresql/*/*/postgresql.conf", "etc/postgresql/postgresql.conf
            "var/lib/postgresql/*/data/postgresql.conf")
 
 
-def parse_pg_conf(path, root, conf=None, depth=0):
-    """postgresql.conf inkl. include, include_if_exists, include_dir. Letzte Zuweisung gewinnt."""
+def parse_pg_conf(path, root, conf=None, depth=0, seen=None):
+    """postgresql.conf inkl. include, include_if_exists, include_dir. Letzte Zuweisung gewinnt.
+    Jede Datei hoechstens einmal, hoechstens MAX_INCLUDES Dateien (Include-Fan-out aus einem Image, 0008)."""
     conf = {} if conf is None else conf
+    seen = set() if seen is None else seen
+    real = _real(root, path)
+    if depth > 10 or real in seen or len(seen) >= MAX_INCLUDES:
+        return conf
+    seen.add(real)
     txt = _read(root, path)
-    if txt is None or depth > 10:
+    if txt is None:
         return conf
     for line in txt.splitlines():
         m = re.match(r"^\s*([A-Za-z_][\w.]*)\s*(?:=\s*|\s+)('(?:[^']|'')*'|[^#\s]+)?", line)
@@ -251,9 +258,9 @@ def parse_pg_conf(path, root, conf=None, depth=0):
             target = _j(root, target)
             if k == "include_dir":
                 for f in _globh(root, os.path.join(target, "*.conf")):
-                    parse_pg_conf(f, root, conf, depth + 1)
+                    parse_pg_conf(f, root, conf, depth + 1, seen)
             else:
-                parse_pg_conf(target, root, conf, depth + 1)
+                parse_pg_conf(target, root, conf, depth + 1, seen)
             continue
         conf[k] = v
     return conf
@@ -774,15 +781,18 @@ def _anchor_algs(text):
 
 def scan_unbound(ctx, root="/"):
     conf = _j(root, "etc/unbound/unbound.conf")
-    files, todo = [], [conf]
+    files, todo, queued = [], [conf], {conf}
     while todo and len(files) < 50:
         p = todo.pop(0)
         t = _read(root, p)
-        if t is None or p in [f for f, _ in files]:
+        if t is None:
             continue
         files.append((p, t))
-        for inc in re.findall(r'(?m)^\s*include(?:-toplevel)?:\s*"?([^"\s]+)"?', t):
-            todo += _glob(root, inc)
+        for inc in list(dict.fromkeys(re.findall(r'(?m)^\s*include(?:-toplevel)?:\s*"?([^"\s]+)"?', t)))[:MAX_INCLUDES]:
+            for g in _glob(root, inc):
+                if g not in queued:
+                    queued.add(g)
+                    todo.append(g)
     if not files:
         return
     text = "\n".join(re.sub(r"(?m)#.*$", "", t) for _, t in files)
@@ -1112,13 +1122,13 @@ def scan_kerberos(ctx, root="/", live=None):
                  details="enctypes nicht ermittelt (%s)" % "klist fehlt", algorithms=[])
             continue
         fs = _fs(root)
-        kt = kt if fs.live else fs.host(host)        # confined regular file, never a symlink out of root
-        if not kt or not os.access(kt, os.R_OK):
+        if not (os.access(kt, os.R_OK) if fs.live else fs.readable(host)):
             ctx.note("Kerberos-Keytab %s nicht lesbar - enctypes nicht erfasst (sudo verwenden)" % host)
             continue
-        # -e zeigt nur Verfahrensnamen; -K (Schluesselbytes) wird nie verwendet
-        out = ctx.run(["klist", "-k", "-e", kt], raw="configs/services/klist_%s.txt" %
-                      re.sub(r"[^A-Za-z0-9._-]+", "_", host.strip("/")))
+        # -e zeigt nur Verfahrensnamen; -K (Schluesselbytes) wird nie verwendet. Image: private Kopie (0008)
+        with fs.tool_file(kt if fs.live else host, ctx.tmp) as ktp:
+            out = ctx.run(["klist", "-k", "-e", ktp], raw="configs/services/klist_%s.txt" %
+                          re.sub(r"[^A-Za-z0-9._-]+", "_", host.strip("/"))) if ktp else ""
         counts = {}
         for enc in re.findall(r"(?m)^\s*\d+\s+(?:\S+\s+\S+\s+)?\S+\s+\(([\w:-]+)\)\s*$", out):
             enc = enc.split(":")[-1]          # MIT >= 1.21: "(DEPRECATED:arcfour-hmac)"

@@ -155,11 +155,17 @@ def scan_ssh_files(ctx):
                  % ("sshd -T" if role == "server" else "ssh -G", path))
 
 
-def parse_sshd_config(path, conf=None, fs=None, stop_at=("match",), depth=0):
+def parse_sshd_config(path, conf=None, fs=None, stop_at=("match",), depth=0, seen=None):
+    """sshd_config/ssh_config inkl. Include; jede Datei hoechstens einmal, hoechstens 200 Dateien (0008)."""
     conf = conf if conf is not None else {}
     if fs is None:
         from ..core import _HOST_FS as fs
-    txt = fs.read_text(path) if depth <= 16 else None
+    seen = set() if seen is None else seen
+    real = fs.realpath(path)
+    if depth > 16 or real in seen or len(seen) >= 200:
+        return conf
+    seen.add(real)
+    txt = fs.read_text(path, limit=2 * 1024 * 1024)
     if txt is None:
         return conf
     lines = txt.splitlines()
@@ -174,7 +180,7 @@ def parse_sshd_config(path, conf=None, fs=None, stop_at=("match",), depth=0):
         if k == "include":
             for pat in p[1].split():
                 for inc in fs.glob(pat if pat.startswith("/") else "/etc/ssh/" + pat):
-                    parse_sshd_config(inc, conf, fs, stop_at, depth + 1)
+                    parse_sshd_config(inc, conf, fs, stop_at, depth + 1, seen)
         elif k in stop_at:
             break
         elif k not in conf or k == "hostkey":

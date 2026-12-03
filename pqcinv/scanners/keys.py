@@ -270,8 +270,8 @@ class KeyScanner:
 
     # ---------------------------------------------------------- SSH-Public-Keys
     def ssh_pub(self, path):
-        hp = self.ctx.fs.host(path)
-        o = self.ctx.run(["ssh-keygen", "-l", "-f", hp], record=False, timeout=20) if hp else ""
+        with self.ctx.fs.tool_file(path, self.ctx.tmp) as hp:
+            o = self.ctx.run(["ssh-keygen", "-l", "-f", hp], record=False, timeout=20) if hp else ""
         base = self._base(path)
         b = os.path.basename(path)
         role = {"authorized_keys": "SSH-Login-Berechtigung", "authorized_keys2": "SSH-Login-Berechtigung",
@@ -294,9 +294,9 @@ class KeyScanner:
 
     # --------------------------------------------------------------- Keystores
     def pkcs12(self, path, data):
-        hp = self.ctx.fs.host(path)
-        o = self.ctx.run(["openssl", "pkcs12", "-in", hp, "-nokeys", "-info", "-passin", "pass:"],
-                         record=False, timeout=20) if hp else ""
+        with self.ctx.fs.tool_file(path, self.ctx.tmp) as hp:
+            o = self.ctx.run(["openssl", "pkcs12", "-in", hp, "-nokeys", "-info", "-passin", "pass:"],
+                             record=False, timeout=20) if hp else ""
         if "BEGIN CERTIFICATE" in o:
             for m in PEM_RE.finditer(o.encode()):
                 self.cert(m.group(0), path, source="PKCS#12")
@@ -312,12 +312,12 @@ class KeyScanner:
 
     def jks(self, path):
         o = ""
-        hp = self.ctx.fs.host(path)
-        for pw in ("changeit", ""):
-            o = self.ctx.run(["keytool", "-list", "-v", "-keystore", hp, "-storepass", pw], record=False,
-                             timeout=60) if hp and self.ctx.have("keytool") else ""
-            if "Keystore type" in o:
-                break
+        with self.ctx.fs.tool_file(path, self.ctx.tmp) as hp:
+            for pw in ("changeit", ""):
+                o = self.ctx.run(["keytool", "-list", "-v", "-keystore", hp, "-storepass", pw], record=False,
+                                 timeout=60) if hp and self.ctx.have("keytool") else ""
+                if "Keystore type" in o:
+                    break
         algs, nkeys, ncerts = set(), 0, 0
         for m in re.finditer(r"Signature algorithm name: (\S+)", o):
             algs.add(m.group(1))
@@ -334,17 +334,19 @@ class KeyScanner:
 
     def pgp(self, path, kbx=False):
         """OpenPGP-Keyring read-only auswerten (Kopie in temporaeres GNUPGHOME)."""
-        hp = self.ctx.fs.host(path)
-        if not self.ctx.have("gpg") or not hp:
+        if not self.ctx.have("gpg"):
             return
-        home = os.path.join(self.ctx.tmp, "gnupg-" + hashlib.sha1(path.encode()).hexdigest()[:8])
-        os.makedirs(home, mode=0o700, exist_ok=True)
-        if kbx:
-            shutil.copy(hp, os.path.join(home, "pubring.kbx"))
-            cmd = ["gpg", "--homedir", home, "--batch", "--with-colons", "--with-keygrip", "--list-keys"]
-        else:
-            cmd = ["gpg", "--homedir", home, "--batch", "--with-colons", "--with-keygrip", "--show-keys", hp]
-        o = self.ctx.run(cmd, record=False, timeout=60)
+        with self.ctx.fs.tool_file(path, self.ctx.tmp) as hp:
+            if not hp:
+                return
+            home = os.path.join(self.ctx.tmp, "gnupg-" + hashlib.sha1(path.encode()).hexdigest()[:8])
+            os.makedirs(home, mode=0o700, exist_ok=True)
+            if kbx:
+                shutil.copy(hp, os.path.join(home, "pubring.kbx"))
+                cmd = ["gpg", "--homedir", home, "--batch", "--with-colons", "--with-keygrip", "--list-keys"]
+            else:
+                cmd = ["gpg", "--homedir", home, "--batch", "--with-colons", "--with-keygrip", "--show-keys", hp]
+            o = self.ctx.run(cmd, record=False, timeout=60)
         secdir = os.path.join(os.path.dirname(path), "private-keys-v1.d")
         fs = self.ctx.fs
         secret_grips = {f[:-4] for f in fs.listdir(secdir)} if kbx and fs.isdir(secdir) else set()
@@ -473,8 +475,8 @@ class KeyScanner:
             self.inv.add("keystore", os.path.basename(path), key=("ks", path), format="Kerberos keytab",
                          details="klist nicht installiert", status="unknown", **self._base(path))
             return 1
-        hp = self.ctx.fs.host(path)
-        o = self.ctx.run(["klist", "-k", "-e", hp], record=False, timeout=20) if hp else ""
+        with self.ctx.fs.tool_file(path, self.ctx.tmp) as hp:
+            o = self.ctx.run(["klist", "-k", "-e", hp], record=False, timeout=20) if hp else ""
         enc = set(re.findall(r"\(([\w-]+)\)\s*$", o, re.M))
         algs = [e for e in enc if classify(e.replace("aes256-cts-hmac-sha1-96", "AES-256-CTS")
                                            .replace("aes128-cts-hmac-sha1-96", "AES-128-CTS"))]

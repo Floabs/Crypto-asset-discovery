@@ -224,3 +224,52 @@ def ctx_image(tmp_path):
     c = Context(str(tmp_path / "out"), roots=None, probe_network=False, root=str(tmp_path / "img"))
     yield c
     c.cleanup()
+
+
+# --------------------------------------------------------------------------- security review gate (0008)
+@need("ssh-keygen")
+def test_ssh_keygen_never_reads_a_sidecar_pub_outside_the_image(ctx_image, tmp_path):
+    """ssh-keygen -l -f X also opens X.pub when X looks like a private key: the tool gets a private copy."""
+    from pqcinv.scanners import keys
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "OUTSIDE-ONLY-COMMENT",
+                    "-f", str(outside / "id")], check=True)
+    root = ctx_image.fs.root
+    w(root, "root/.ssh/authorized_keys", "PRIVATE KEY\n")
+    os.symlink(str(outside / "id.pub"), os.path.join(root, "root/.ssh/authorized_keys.pub"))
+    keys.scan_keys(ctx_image, ["/root"])
+    assert "OUTSIDE-ONLY-COMMENT" not in json.dumps(ctx_image.inv.assets, default=str)
+
+
+def test_include_fan_out_terminates(ctx_image):
+    import time
+    from pqcinv.scanners import configs, services
+    root = ctx_image.fs.root
+    w(root, "etc/ssh/sshd_config", "Include /etc/ssh/sshd_config\n" * 8 + "KexAlgorithms sntrup761x25519-sha512\n")
+    w(root, "etc/postgresql/postgresql.conf", "include '/etc/postgresql/postgresql.conf'\n" * 8 + "ssl = on\n")
+    t0 = time.time()
+    conf = configs.parse_sshd_config("/etc/ssh/sshd_config", fs=ctx_image.fs)
+    pg = services.parse_pg_conf(os.path.join(root, "etc/postgresql/postgresql.conf"), root)
+    assert time.time() - t0 < 5
+    assert conf["kexalgorithms"] == ["sntrup761x25519-sha512"] and pg["ssl"] == "on"
+
+
+def test_huge_sparse_config_is_not_loaded(ctx_image):
+    from pqcinv.rootfs import MAX_TEXT
+    p = os.path.join(ctx_image.fs.root, "etc/ssh/sshd_config")
+    os.makedirs(os.path.dirname(p))
+    with open(p, "wb") as f:
+        f.truncate(MAX_TEXT + 1)
+    assert ctx_image.fs.read_text("/etc/ssh/sshd_config") is None
+
+
+def test_syft_is_confined_to_the_image(ctx_image, monkeypatch):
+    from pqcinv.scanners import software
+    calls = []
+    monkeypatch.setattr(ctx_image, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx_image, "run", lambda cmd, **kw: calls.append(cmd) or "")
+    software.scan_syft(ctx_image)
+    cmd = calls[0]
+    assert cmd[2] == "dir:" + ctx_image.fs.root
+    assert cmd[cmd.index("--base-path") + 1] == ctx_image.fs.root

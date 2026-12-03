@@ -12,14 +12,19 @@ Scanners address files by absolute paths *as seen by the scanned system* ("guest
 
 The image is untrusted input: whoever built it controls every symlink and special file in it.
 """
+import contextlib
 import fnmatch
 import glob as _glob
 import os
 import re
+import shutil
 import stat
+import tempfile
 from collections import deque
 
 MAX_LINKS = 40          # Linux MAXSYMLINKS
+MAX_TEXT = 64 * 1024 * 1024     # default cap of read_text: a sparse 100 GB file in an image must not exhaust memory
+MAX_TOOL_FILE = 256 * 1024 * 1024
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
 
 
@@ -197,16 +202,47 @@ class RootFS:
             os.close(fd)
             raise
 
-    def read_text(self, path, limit=None):
-        """Whole file as text (errors replaced); None if unreadable or larger than ``limit``."""
+    def read_text(self, path, limit=MAX_TEXT):
+        """Whole file as text (errors replaced); None if unreadable, not a regular file or larger than ``limit``."""
         try:
             with self.open(path, "rb") as f:
+                try:
+                    if limit and os.fstat(f.fileno()).st_size > limit:
+                        return None
+                except OSError:
+                    return None
                 data = f.read(limit + 1) if limit else f.read()
         except (OSError, ValueError):
             return None
         if limit and len(data) > limit:
             return None
         return data.decode("utf-8", errors="replace")
+
+    @contextlib.contextmanager
+    def tool_file(self, path, tmpdir, limit=MAX_TOOL_FILE):
+        """Path to hand a file to a host tool (ssh-keygen, openssl, keytool, gpg, klist, readelf).
+
+        Host mode: the path itself. Image mode: a private copy in its own empty directory below ``tmpdir``,
+        because tools open more than the file they are given (ssh-keygen reads ``<file>.pub``) and follow
+        symlinks there. Yields None when the file is not a regular file inside the root."""
+        if self.live:
+            yield path
+            return
+        d = tempfile.mkdtemp(prefix="pqcinv-file-", dir=tmpdir)
+        try:
+            dst = os.path.join(d, os.path.basename(path.rstrip("/")) or "file")
+            try:
+                with self.open(path, "rb") as fi:
+                    if os.fstat(fi.fileno()).st_size > limit:
+                        raise OSError("file too large for a tool copy: %s" % path)
+                    with open(dst, "wb") as fo:
+                        shutil.copyfileobj(fi, fo, 1024 * 1024)
+                os.chmod(dst, 0o600)
+            except (OSError, ValueError):
+                dst = None
+            yield dst
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
     # ------------------------------------------------------------------ traversal
     def walk(self, top):
