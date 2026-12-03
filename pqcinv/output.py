@@ -142,6 +142,18 @@ def _occ(paths):
     return {"occurrences": [{"location": p} for p in sorted(set(paths))[:200]]} if paths else None
 
 
+# uname -m / ELF machine -> CycloneDX 1.6 implementationPlatform enum
+PLATFORM = {"x86_64": "x86_64", "amd64": "x86_64", "i386": "x86_32", "i686": "x86_32", "aarch64": "armv8-a",
+            "arm64": "armv8-a", "armv7l": "armv7-a", "arm": "armv7-a", "s390x": "s390x", "ppc64": "ppc64",
+            "ppc64le": "ppc64le"}
+
+
+def implementation_platform(machine):
+    if not machine or machine in ("unknown", "unbekannt"):
+        return "unknown"
+    return PLATFORM.get(machine, "other")
+
+
 def build_cbom(ctx):
     inv = ctx.inv
     host = inv.system.get("hostname", "host")
@@ -152,7 +164,7 @@ def build_cbom(ctx):
     for name, a in sorted(inv.algorithms.items()):
         mode = next((m for m in MODES if name.lower().endswith("-" + m)), None)
         ap = {"primitive": a["primitive"], "executionEnvironment": "software-plain-ram",
-              "implementationPlatform": inv.system.get("machine", "unknown"), "certificationLevel": ["none"],
+              "implementationPlatform": implementation_platform(inv.system.get("machine")), "certificationLevel": ["none"],
               "cryptoFunctions": FUNC.get(a["primitive"], ["unknown"]), "nistQuantumSecurityLevel": a["nist_level"]}
         m = re.search(r"-(P\d{3}|secp256k1|brainpoolP\d+r1)$", name)
         if m:

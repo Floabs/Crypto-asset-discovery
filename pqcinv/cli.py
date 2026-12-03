@@ -19,7 +19,7 @@ MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
 
 ELF_MACHINE = {3: "i686", 8: "mips", 20: "ppc", 21: "ppc64", 22: "s390x", 40: "arm", 62: "x86_64",
                183: "aarch64", 243: "riscv64", 258: "loongarch64"}
-DPKG_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "i686": "i386", "arm": "armhf", "ppc64": "ppc64el",
+DPKG_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "i686": "i386", "arm": "armhf", "ppc64le": "ppc64el",
              "riscv64": "riscv64", "s390x": "s390x", "mips": "mips", "loongarch64": "loong64"}
 
 
@@ -33,6 +33,8 @@ def image_machine(fs):
             continue
         if len(h) == 20 and h[:4] == b"\x7fELF":
             m = int.from_bytes(h[18:20], "little" if h[5] == 1 else "big")
+            if m == 21 and h[5] == 1:
+                return "ppc64le"
             if m in ELF_MACHINE:
                 return ELF_MACHINE[m]
     return ""
