@@ -30,9 +30,16 @@ printf 'AWS_ACCESS_KEY_ID=AKIAE2ETESTE2ETEST77\nDB_PASSWORD=E2eS3cretValue!\n' >
 step "service config fixtures (0009: databases, DNSSEC, Kubernetes, Kerberos KDC)"
 sh /src/tests/distro/service-fixtures.sh
 
+step "fake STARTTLS/plaintext mail services on loopback (0012)"
+"$PY" /src/tests/distro/fake_starttls.py /etc/e2e-tls/server.crt /etc/e2e-tls/server.key /tmp/fake-ready &
+FAKE=$!
+i=0; while [ ! -f /tmp/fake-ready ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+[ -f /tmp/fake-ready ] || { echo "FAIL: fake mail services did not start"; exit 1; }
+
 step "scan as root"
 rc=0
 pqc-inventory -o /out/scan ${PQC_E2E_SCAN_ARGS:-} || rc=$?
+kill "$FAKE" 2>/dev/null || true
 echo "exit code: $rc"
 [ "$rc" -eq 2 ] || { echo "FAIL: expected exit code 2 (P1 finding), got $rc"; exit 1; }
 
