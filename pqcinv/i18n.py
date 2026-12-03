@@ -704,6 +704,75 @@ UI = {
     "findings.csv, summary.json.":
         "Created by pqc-inventory %s. Machine-readable: cbom.cdx.json (CycloneDX 1.6), findings.sarif (SARIF 2.1.0), "
         "findings.csv, summary.json.",
+    # ------------------------------------------------------------------ fleet merge (merge.py, 0010)
+    "# Krypto-Inventar der Flotte – %s": "# Fleet crypto inventory – %s",
+    "Sortiert nach Prioritaet, dann nach der Zahl der betroffenen Hosts: eine Massnahme an einer Fundstelle, die auf vielen Hosts vorkommt, wirkt auf allen diesen Hosts.":
+        "Sorted by priority, then by the number of affected hosts: one fix for a finding that occurs on many hosts takes effect on all of them.",
+    "Erstellt mit pqc-inventory %s (merge). Maschinenlesbar: cbom.cdx.json (CycloneDX 1.6), summary.json.":
+        "Created by pqc-inventory %s (merge). Machine-readable: cbom.cdx.json (CycloneDX 1.6), summary.json.",
+    "Eingabe %s ist identisch mit %s und wurde nur einmal gezaehlt.":
+        "Input %s is identical to %s and was counted once.",
+    "%s ist eine zusammengefuehrte Flotten-CBOM und wurde uebersprungen.":
+        "%s is a merged fleet CBOM and was skipped.",
+    "Mehrere Scans mit dem Hostnamen %s (%s): wiederholte Scans eines Hosts oder geklonte Maschinen. Bei wiederholten Scans nur den neuesten angeben.":
+        "Several scans with the host name %s (%s): repeated scans of one host or cloned machines. For repeated scans pass only the newest.",
+    "Unterschiedliche pqc-inventory-Versionen (%s): Einstufungen koennen sich zwischen Hosts deshalb unterscheiden.":
+        "Different pqc-inventory versions (%s): classifications can differ between hosts for that reason.",
+    "Nicht alle Hosts wurden als root gescannt (ohne root: %s): dort koennen private Schluessel und Konfigurationen fehlen.":
+        "Not every host was scanned as root (without root: %s): private keys and configurations may be missing there.",
+    "Verfahren auf verschiedenen Hosts unterschiedlich eingestuft (%s): die schlechteste Einstufung gilt.":
+        "Algorithms classified differently on different hosts (%s): the worst classification is used.",
+    "%d Host(s), %d Fundstellen (%d auf allen Hosts zusammen), P1: %d":
+        "%d host(s), %d findings (%d on all hosts together), P1: %d",
+    "**%d P1-Fundstelle(n)** in der Flotte - Exit-Code 1.": "**%d P1 finding(s)** in the fleet - exit code 1.",
+    "**Keine P1-Fundstelle** in der Flotte - Exit-Code 0.": "**No P1 finding** in the fleet - exit code 0.",
+    "Hosts": "Hosts",
+    "Prioritaeten der Flotte": "Fleet priorities",
+    "Keine Fundstellen mit Prioritaet P1 bis P4.": "No findings with priority P1 to P4.",
+    "Fuehrt fertige Scans mehrerer Hosts zu einer CBOM, einem Flotten-Report und summary.json zusammen, ohne etwas zu scannen. Exit-Code 0 = keine P1-Fundstelle, 1 = P1-Fundstellen, 2 = Fehler.":
+        "Merges finished scans of several hosts into one CBOM, a fleet report and summary.json without scanning anything. Exit code 0 = no P1 finding, 1 = P1 findings, 2 = error.",
+    "Scan-Ausgabeverzeichnis, cbom.cdx.json eines Scans oder Verzeichnis mit Scan-Unterverzeichnissen":
+        "scan output directory, cbom.cdx.json of a scan or directory with scan subdirectories",
+    "Ausgabeverzeichnis (Standard: ./pqc-inventory-fleet-<datum>)":
+        "output directory (default: ./pqc-inventory-fleet-<date>)",
+    "Name der Flotte in CBOM und Report (Standard: fleet)":
+        "name of the fleet in CBOM and report (default: fleet)",
+    "Sprache von report.md (Standard: de); CBOM und summary.json sind sprachneutral":
+        "language of report.md (default: de); CBOM and summary.json are language-neutral",
+    "Fundstellen (eindeutig)": "Findings (unique)",
+    "Fundstellen auf allen Hosts zusammen": "Findings on all hosts together",
+    "Hosts mit P1-Fundstellen": "Hosts with P1 findings",
+    "Bibliotheken (je Version)": "Libraries (per version)",
+    "Einschraenkungen": "Limitations",
+    "Quelle": "Source",
+    "Ort": "Location",
+    "Version": "Version",
+    "PQC-faehig": "PQC capable",
+    "Scan-Zeitpunkt": "Scan time",
+    "Als root gescannt": "Scanned as root",
+    "Verfahren in Verwendung": "Algorithms in use",
+    "Verzeichnis nicht lesbar: %s (%s)": "Directory not readable: %s (%s)",
+    "Eingaben konnten nicht zusammengefuehrt werden (%s); bitte die Eingabe-CBOMs pruefen":
+        "The inputs could not be merged (%s); please check the input CBOMs",
+    "Verfahren insgesamt (inkl. nur von Bibliotheken angeboten)": "Algorithms in total (incl. only offered by libraries)",
+    "Verfahren in Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)":
+        "Algorithms in use (keys, certificates, protocols, binaries, configurations)",
+    "Nur von Bibliotheken angebotene Verfahren": "Algorithms only offered by libraries",
+    "Das Ausgabeverzeichnis %s ist zugleich das Verzeichnis mit den Scan-Unterverzeichnissen; eine Flotten-CBOM dort wuerde spaetere Laeufe stoeren. Unterverzeichnis oder anderes Verzeichnis mit -o waehlen":
+        "The output directory %s is also the directory with the scan subdirectories; a fleet CBOM there would disturb later runs. Choose a subdirectory or another directory with -o",
+    "Bibliotheken in der Flotte": "Libraries in the fleet",
+    "Datei oder Verzeichnis nicht gefunden: %s": "File or directory not found: %s",
+    "Keine Scans in %s (weder cbom.cdx.json noch Unterverzeichnisse mit cbom.cdx.json)":
+        "No scans in %s (neither cbom.cdx.json nor subdirectories with cbom.cdx.json)",
+    "Keine gueltige JSON-Datei: %s (%s)": "Not a valid JSON file: %s (%s)",
+    "Keine CycloneDX-BOM: %s": "Not a CycloneDX BOM: %s",
+    "Unerwarteter Aufbau der CBOM %s: Feld %s": "Unexpected structure of CBOM %s: field %s",
+    "Keine CBOM von pqc-inventory (metadata.tools nennt pqc-inventory nicht): %s":
+        "Not a pqc-inventory CBOM (metadata.tools does not name pqc-inventory): %s",
+    "%s ist bereits eine zusammengefuehrte Flotten-CBOM; bitte die einzelnen Scans angeben":
+        "%s is already a merged fleet CBOM; pass the individual scans",
+    "Das Ausgabeverzeichnis %s enthaelt die Eingabe %s und wuerde sie ueberschreiben; anderes Verzeichnis mit -o waehlen":
+        "The output directory %s contains the input %s and would overwrite it; choose another directory with -o",
 }
 
 

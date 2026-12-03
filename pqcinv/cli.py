@@ -1,4 +1,4 @@
-"""Kommandozeile: pqc-inventory [OPTIONEN] | pqc-inventory diff ALT NEU"""
+"""Kommandozeile: pqc-inventory [OPTIONEN] | pqc-inventory diff ALT NEU | pqc-inventory merge SCAN..."""
 import argparse
 import datetime
 import json
@@ -142,6 +142,9 @@ def main(argv=None):
     if argv[:1] == ["diff"]:              # pqc-inventory diff ALT NEU: zwei Scans vergleichen (pqcinv/diff.py)
         from .diff import main as diff_main
         return diff_main(argv[1:])
+    if argv[:1] == ["merge"]:             # pqc-inventory merge SCAN...: Scans mehrerer Hosts zusammenfuehren (merge.py)
+        from .merge import main as merge_main
+        return merge_main(argv[1:])
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
     t = Translator(args.lang)
     if not os.path.isdir(args.root):

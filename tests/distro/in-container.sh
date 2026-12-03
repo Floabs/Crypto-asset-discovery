@@ -79,3 +79,29 @@ if [ -f /out/scan-user/cbom.cdx.json ]; then
     || { echo "FAIL: root vs. unprivileged diff exited $drc or lacks the privileges caveat"; exit 1; }
 fi
 echo "diff checks passed"
+
+step "merge: fleet of several scans (0010)"
+# /out/scan, diff-a and diff-b share the host name -> labels + caveat; a copy of diff-a -> duplicate caveat
+# (the same path twice is counted once silently);
+# diff-b's world-readable 1024-bit key (P1) must reach the fleet CBOM, attributed to diff-b's label.
+# run.sh validates /out/fleet/cbom.cdx.json against CycloneDX 1.6 on the runner.
+cp -R /out/diff-a /out/diff-a-copy
+mrc=0; pqc-inventory merge /out/scan /out/diff-a /out/diff-b /out/diff-a-copy /out/diff-a -o /out/fleet >/dev/null || mrc=$?
+[ "$mrc" -eq 1 ] || { echo "FAIL: merge with a P1 key exited $mrc, expected 1"; exit 1; }
+"$PY" - <<'PYEOF' || exit 1
+import json
+s = json.load(open("/out/fleet/summary.json"))
+codes = sorted({c["code"] for c in s["caveats"]})
+assert s["fleet"]["hosts"] == 3 and s["fleet"]["by_priority"]["P1"] >= 1, s["fleet"]
+assert "duplicate_input" in codes and "same_hostname" in codes, codes
+b = json.load(open("/out/fleet/cbom.cdx.json"))
+weak = [c for c in b["components"] if c.get("name") == "weak.key"]
+assert weak and any(p["name"] == "pqc:priority" and p["value"].startswith("P1") for p in weak[0]["properties"]), weak
+refs = {c["bom-ref"] for c in b["components"]} | {b["metadata"]["component"]["bom-ref"]}
+assert len(refs) == len(b["components"]) + 1, "duplicate bom-ref"
+assert all(d["ref"] in refs and set(d.get("dependsOn", [])) <= refs for d in b["dependencies"]), "dangling ref"
+print("merge summary ok: %(hosts)d hosts, %(findings)d findings" % s["fleet"])
+PYEOF
+mrc=0; pqc-inventory merge /out/fleet /out/scan -o /out/fleet-again >/dev/null 2>&1 || mrc=$?
+[ "$mrc" -eq 2 ] || { echo "FAIL: merging a merged fleet CBOM exited $mrc, expected 2"; exit 1; }
+echo "merge checks passed"
