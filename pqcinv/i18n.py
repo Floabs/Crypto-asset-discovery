@@ -248,8 +248,19 @@ EN = {
         "hash %s, module signing key usually RSA-4096 (distribution)",
     "%s: %d Konto(en)": "%s: %d account(s)",
     "Standard": "default",
-    "TLS-Dienst %s": "TLS service %s",
     "SSH-Dienst %s": "SSH service %s",
+    # 0012 starttls-probing
+    "%s-Dienst %s": "%s service %s",
+    "bietet kein STARTTLS an: Verbindungen und Anmeldedaten unverschluesselt":
+        "offers no STARTTLS: connections and credentials unencrypted",
+    "STARTTLS angeboten, TLS-Handshake fehlgeschlagen": "STARTTLS offered, TLS handshake failed",
+    "Klartext-Anmeldung schon vor STARTTLS angeboten": "plaintext login offered before STARTTLS",
+    "PQ-Hybrid-Unterstuetzung nicht pruefbar (openssl nicht installiert)":
+        "PQ hybrid support not testable (openssl not installed)",
+    "Dienst ohne Verschluesselung an erreichbarer Adresse (kein STARTTLS)":
+        "unencrypted service on a reachable address (no STARTTLS)",
+    "Dienst ohne Verschluesselung, nur lokal erreichbar (kein STARTTLS)":
+        "unencrypted service, reachable only locally (no STARTTLS)",
     "%d private Schluessel, %d vertrauenswuerdige Zertifikate": "%d private keys, %d trusted certificates",
     "Beispiel aus Doku": "example from documentation",
     "Benutzermaterial": "user material",
