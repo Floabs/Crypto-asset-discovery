@@ -115,7 +115,8 @@ one() {  # name image family pkgdb purl
       ${E2E_DOCKER_ARGS:-} "$image" sh /src/tests/distro/in-container.sh "$3" "$4" "$5" > "$dir/log.txt" 2>&1
   rc=$?
   if [[ $rc -eq 0 && -f "$dir/scan/cbom.cdx.json" ]]; then
-    python3 "$HERE/validate_cbom.py" "$dir/scan/cbom.cdx.json" "$dir/fleet/cbom.cdx.json" >> "$dir/log.txt" 2>&1 || rc=1
+    python3 "$HERE/validate_cbom.py" "$dir/scan/cbom.cdx.json" "$dir/fleet/cbom.cdx.json" \
+      "$dir"/ssh/e2e-*/cbom.cdx.json "$dir/ssh/_fleet/cbom.cdx.json" >> "$dir/log.txt" 2>&1 || rc=1
     python3 "$HERE/validate_sarif.py" "$dir"/scan*/findings.sarif >> "$dir/log.txt" 2>&1 || rc=1
   fi
   if [[ $rc -eq 0 && "${PQC_E2E_IMAGE:-1}" != 0 ]]; then

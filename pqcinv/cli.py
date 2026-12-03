@@ -1,4 +1,4 @@
-"""Kommandozeile: pqc-inventory [OPTIONEN] | pqc-inventory diff ALT NEU | pqc-inventory merge SCAN..."""
+"""Kommandozeile: pqc-inventory [OPTIONEN] | diff ALT NEU | merge SCAN... | ssh HOST... [-- OPTIONEN]"""
 import argparse
 import datetime
 import json
@@ -159,6 +159,9 @@ def main(argv=None):
     if argv[:1] == ["merge"]:             # pqc-inventory merge SCAN...: Scans mehrerer Hosts zusammenfuehren (merge.py)
         from .merge import main as merge_main
         return merge_main(argv[1:])
+    if argv[:1] == ["ssh"]:               # pqc-inventory ssh HOST...: Scan per SSH auf mehreren Hosts (sshrun.py, 0016)
+        from .sshrun import main as ssh_main
+        return ssh_main(argv[1:])
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
     args.lang_auto = args.lang == AUTO
     args.lang = resolve_lang(args.lang)
