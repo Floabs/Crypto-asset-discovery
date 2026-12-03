@@ -348,7 +348,7 @@ def _webserver_blocks(ctx, name, text, rx_proto, rx_ciph, rx_groups, rx_cert):
     ciphers = [c for x in re.findall(rx_ciph, text) for c in re.split(r"[:\s]+", x.strip().strip('"')) if c]
     groups = [g for x in re.findall(rx_groups, text) for g in re.split(r"[:,\s]+", x.strip()) if g]
     certs = sorted({x.strip().strip('"') for x in re.findall(rx_cert, text)})
-    if not (protos or ciphers or certs):
+    if not (protos or ciphers or certs or groups):
         return
     # Ciphersuite-Strings sind oft Makros (HIGH:!aNULL) -> ueber openssl aufloesen
     resolved = []

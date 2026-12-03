@@ -111,7 +111,8 @@ class Context:
     def pkgdb(self):
         if self._pkgdb is None:
             from .pkgdb import PackageDB
-            self._pkgdb = PackageDB(root=self.fs.root, runner=lambda cmd: self.run(cmd, timeout=600))
+            self._pkgdb = PackageDB(root=self.fs.root, runner=lambda cmd: self.run(cmd, timeout=600),
+                                    tmpdir=self.tmp)
         return self._pkgdb
 
     def pkg_of(self, path):

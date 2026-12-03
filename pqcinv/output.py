@@ -590,8 +590,12 @@ def build_report(ctx, cbom_name):
 
     # 10 Hinweise
     L.append(t("\n## 10. Methodik, Werkzeuge, Einschraenkungen\n"))
-    L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste auf "
-               "diesem Host (`--no-probe` schaltet ab)."))
+    if getattr(ctx, "live", True):
+        L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste "
+                   "auf diesem Host (`--no-probe` schaltet ab)."))
+    else:
+        L.append(t("- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus "
+                   "dem Image wird ausgefuehrt."))
     L.append(t("- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`."))
     tools = sysi.get("tools", {})
     if tools:

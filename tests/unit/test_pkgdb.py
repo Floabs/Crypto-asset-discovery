@@ -64,7 +64,7 @@ def test_rpm_backend_uses_single_query(tmp_path):
             return "/usr/lib64/libssl.so.3\topenssl-libs\n/usr/bin/openssl\topenssl\n"
         return "openssl-libs\t3.2.2-9.el9\nopenssl\t3.2.2-9.el9\n"
     os.makedirs(os.path.join(str(tmp_path), "var/lib/rpm"))
-    db = PackageDB(root=str(tmp_path), runner=runner)
+    db = PackageDB(root=str(tmp_path), runner=runner, tmpdir=str(tmp_path))
     assert db.backend == "rpm"
     assert db.owner("/usr/lib64/libssl.so.3") == "openssl-libs"
     assert db.version("openssl") == "3.2.2-9.el9"
@@ -77,3 +77,29 @@ def test_no_backend(tmp_path):
     db = PackageDB(root=str(tmp_path))
     assert db.backend is None
     assert db.owner("/usr/bin/x") == "" and db.purl("x", "y") == ""
+
+
+def test_rpm_image_database_is_copied_never_opened_in_place(tmp_path):
+    """0008: rpm gets a private copy; the image stays untouched and a symlinked db file is not followed."""
+    root, outside = tmp_path / "img", tmp_path / "outside"
+    db = root / "usr" / "lib" / "sysimage" / "rpm"
+    db.mkdir(parents=True)
+    outside.mkdir()
+    (db / "rpmdb.sqlite").write_bytes(b"SQLite format 3\0image")
+    (outside / "host.sqlite").write_bytes(b"HOST-RPMDB")
+    os.symlink(str(outside / "host.sqlite"), str(db / "Packages.db"))
+    before = sorted((p.relative_to(root), p.lstat().st_mtime_ns) for p in root.rglob("*"))
+    seen = {}
+
+    def runner(cmd):
+        assert "--root" not in cmd
+        d = cmd[cmd.index("--dbpath") + 1]
+        assert not d.startswith(str(root))
+        seen.update({n: open(os.path.join(d, n), "rb").read() for n in os.listdir(d)})
+        open(os.path.join(d, "rpmdb.sqlite-wal"), "w").write("rpm writes here")
+        return "openssl\t3.2.2-1\n" if "%{NAME}" in cmd[-1] and "FILENAMES" not in cmd[-1] else ""
+    pdb = PackageDB(root=str(root), runner=runner, tmpdir=str(tmp_path))
+    assert pdb.version("openssl") == "3.2.2-1"
+    assert seen == {"rpmdb.sqlite": b"SQLite format 3\0image", "rpmdb.sqlite-wal": b"rpm writes here"}
+    assert sorted((p.relative_to(root), p.lstat().st_mtime_ns) for p in root.rglob("*")) == before
+    assert not [n for n in os.listdir(str(tmp_path)) if n.startswith("pqcinv-rpmdb-")], "copy not removed"

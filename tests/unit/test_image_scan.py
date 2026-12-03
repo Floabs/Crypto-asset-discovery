@@ -194,3 +194,33 @@ def test_image_machine_from_elf_header(tmp_path):
     (tmp_path / "bin" / "sh").unlink()
     (tmp_path / "bin" / "sh").symlink_to("/../../../../bin/sh")    # host /bin/sh is never read
     assert image_machine(RootFS(str(tmp_path))) == ""
+
+
+def test_nginx_with_only_a_curve_is_reported(ctx_image):
+    from pqcinv.scanners import configs
+    w(ctx_image.fs.root, "etc/nginx/conf.d/tls.conf", "server { ssl_ecdh_curve X25519MLKEM768:X25519; }\n")
+    configs.scan_tls_configs(ctx_image)
+    ng = [a for a in ctx_image.inv.assets if a["name"].startswith("nginx")]
+    assert ng and "X25519MLKEM768" in ng[0]["kex"]
+
+
+def test_image_without_os_release_never_gets_host_platform(ctx_image):
+    import platform
+    from pqcinv.cli import system_info
+    w(ctx_image.fs.root, "etc/os-release", "ID=alpine\n")
+    system_info(ctx_image)
+    assert ctx_image.inv.system["os_pretty"] == "alpine"
+    assert platform.platform() not in json.dumps(ctx_image.inv.system)
+    os.unlink(os.path.join(ctx_image.fs.root, "etc/os-release"))
+    ctx_image.inv.system.clear()
+    system_info(ctx_image)
+    assert ctx_image.inv.system["os_pretty"] == "unbekannt" and ctx_image.inv.system["kernel"] == "-"
+
+
+@pytest.fixture
+def ctx_image(tmp_path):
+    from pqcinv.core import Context
+    (tmp_path / "img").mkdir()
+    c = Context(str(tmp_path / "out"), roots=None, probe_network=False, root=str(tmp_path / "img"))
+    yield c
+    c.cleanup()

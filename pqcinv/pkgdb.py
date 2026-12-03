@@ -10,6 +10,7 @@ Every backend yields the same two maps: file path -> package, package -> version
 `root` points the parsers at an unpacked image or fixture tree; every file is read through a confining
 RootFS (openspec change 0008), so symlinks in the tree never lead to the host's package database.
 """
+import os
 import re
 import subprocess
 
@@ -61,7 +62,8 @@ def detect_backend(root="/"):
 
 
 class PackageDB:
-    def __init__(self, root="/", backend=None, runner=None):
+    def __init__(self, root="/", backend=None, runner=None, tmpdir=None):
+        self.tmpdir = tmpdir            # where image mode copies an rpm database (Context: private temp dir)
         self.fs = root if isinstance(root, RootFS) else RootFS(root)
         self.root = self.fs.root
         self.backend = backend or detect_backend(self.fs)
@@ -110,29 +112,56 @@ class PackageDB:
             if p and v and st:
                 self._versions[p.group(1)] = v.group(1)
 
-    def _rpm_args(self):
-        if self.fs.live:
-            return []
-        # --dbpath on the confined database directory, never --root: rpm would follow the tree's symlinks
+    def _rpm_copy(self):
+        """Image mode: private copy of the image's rpm database (regular files only, read through RootFS).
+
+        rpm must never open the database inside the image: sqlite writes -shm/-wal files next to it (invariant 1)
+        and would follow a symlinked rpmdb.sqlite out of the tree. Returns the copy's directory or None."""
+        import shutil
+        import tempfile
         for d in RPMDB_DIRS:
-            hp = self.fs.resolve(d)
-            if hp and self.fs.isdir(d):
-                return ["--dbpath", hp]
+            if not self.fs.isdir(d):
+                continue
+            dst = tempfile.mkdtemp(prefix="pqcinv-rpmdb-", dir=self.tmpdir)
+            try:
+                names = sorted(self.fs.listdir(d))
+            except OSError:
+                names = []
+            for n in names:
+                src = d + "/" + n
+                if self.fs.islink(src) or not self.fs.isfile(src):
+                    continue          # a symlinked database file could point at the host's rpmdb
+                try:
+                    with self.fs.open(src, "rb") as fi, open(os.path.join(dst, n), "wb") as fo:
+                        shutil.copyfileobj(fi, fo, 1024 * 1024)
+                except OSError:
+                    continue
+            return dst
         return None
 
     def _load_rpm(self):
-        extra = self._rpm_args()
-        if extra is None:
-            return
-        out = self._run(["rpm"] + extra + ["-qa", "--qf", "[%{FILENAMES}\\t%{=NAME}\\n]"])
-        for line in out.splitlines():
-            path, _, name = line.rpartition("\t")
-            if path:
-                self._files[path] = name
-        for line in self._run(["rpm"] + extra + ["-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n"]).splitlines():
-            name, _, ver = line.partition("\t")
-            if name:
-                self._versions[name] = ver
+        copy = None
+        if self.fs.live:
+            extra = []
+        else:
+            copy = self._rpm_copy()
+            if copy is None:
+                return
+            extra = ["--dbpath", copy]
+        try:
+            out = self._run(["rpm"] + extra + ["-qa", "--qf", "[%{FILENAMES}\\t%{=NAME}\\n]"])
+            for line in out.splitlines():
+                path, _, name = line.rpartition("\t")
+                if path:
+                    self._files[path] = name
+            for line in self._run(["rpm"] + extra + ["-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n"]).splitlines():
+                name, _, ver = line.partition("\t")
+                if name:
+                    self._versions[name] = ver
+        finally:
+            if copy:
+                import shutil
+                shutil.rmtree(copy, ignore_errors=True)
 
     def _load_pacman(self):
         fs = self.fs

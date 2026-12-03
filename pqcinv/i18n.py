@@ -579,6 +579,10 @@ UI = {
     "(`--no-probe` schaltet ab).":
         "- The scan is **read-only**; the only network access is optional handshakes against services listening on "
         "this host (`--no-probe` turns them off).",
+    "- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus dem Image "
+    "wird ausgefuehrt.":
+        "- The image scan (`--root`) is **read-only** and fully offline: no network access, nothing from the image is "
+        "executed.",
     "- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`.":
         "- Every executed command is in `commands.log`, raw outputs under `raw/`.",
     "- Eingesetzte Werkzeuge: %s": "- Tools used: %s",

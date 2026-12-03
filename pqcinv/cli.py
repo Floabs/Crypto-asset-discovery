@@ -56,7 +56,10 @@ def system_info(ctx):
         s["scan_target"] = "rootfs"
     from .pkgdb import family_of, read_os_release
     osr = read_os_release(fs)
-    s["os_pretty"] = osr.get("PRETTY_NAME", platform.platform())
+    # an image never gets the scanning host's platform string (scratch/distroless images have no os-release)
+    s["os_pretty"] = osr.get("PRETTY_NAME") or (platform.platform() if ctx.live else
+                                                 " ".join(x for x in (osr.get("NAME") or osr.get("ID", ""),
+                                                                      osr.get("VERSION_ID", "")) if x) or "unbekannt")
     s["os_id"] = osr.get("ID", "linux")
     s["os_family"] = family_of(osr)
     s["package_db"] = ctx.pkgdb.backend or "keine"
