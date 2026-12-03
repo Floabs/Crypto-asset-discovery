@@ -1,0 +1,48 @@
+# Roadmap
+
+Curated index of pqc-inventory's work. Each row is one **slice** = one OpenSpec change
+(`openspec/changes/NNNN-<slug>/`) = one pull request. Canonical behaviour lives in
+[`openspec/specs/`](openspec/specs/); this file says what is done, what is running and what is next.
+
+**Rules**
+
+- Reserve the change number here (row with status Planned or In flight) *before* running
+  `openspec new change NNNN-<slug>`, so parallel branches never collide.
+- The final task of every change updates its row: status, and evidence (archive date + commit).
+- Ideas from outside arrive as change-proposal issues (see [CONTRIBUTING.md](CONTRIBUTING.md));
+  the maintainer triages them into a Planned row that links the issue.
+
+**Status legend:** `Shipped` merged and archived · `In flight` branch/PR open · `Planned` accepted,
+not started · `Blocked` waiting on an open question · `Deferred` accepted, not now.
+
+## Phase 0 - Foundation
+
+| Slice | Status | Capability | Evidence | Why now |
+|---|---|---|---|---|
+| 0.1.0 initial release | Shipped | all | commit `ae40e46` | Debian-family scanner, CBOM, German report |
+| 0000-establish-baseline | Shipped | all 9 specs | `openspec/changes/archive/2026-12-03-0000-establish-baseline/` | Specs captured from 0.1.0 so every later change is a delta |
+
+## Phase 1 - Reach and trust
+
+| Slice | Status | Capability | Evidence | Why now |
+|---|---|---|---|---|
+| 0001-multi-distro-support | In flight | host-platform-support, crypto-library-discovery, key-material-inventory, runtime-crypto-probing | | RHEL/Fedora, SUSE, Arch, Alpine: package DB backends, installer per package manager, container E2E tests per family (`tests/unit`, `tests/distro`) |
+| 0002-lattice-confidence-classification | In flight | quantum-risk-classification, inventory-output | | Nov/Dec 2026 lattice results + NSA advisory: tag math family, flag reduced margin for low lattice levels, recommend highest level, cross-family hybrids and hash-based signatures for long-lived keys |
+| 0003-contribution-standard | In flight | (process, no spec delta) | | CONTRIBUTING.md, AGENTS.md and change-proposal issue template so agents can propose changes via `openspec explore` |
+| 0004-ci-pipeline | Planned | (process) | | GitHub Actions: pytest + distro matrix + CBOM schema validation on every PR |
+
+## Phase 2 - Output and comparison
+
+| Slice | Status | Capability | Evidence | Why now |
+|---|---|---|---|---|
+| 0005-report-i18n | Planned | inventory-output | | English report next to German; language switch `--lang` |
+| 0006-cbom-diff | Planned | inventory-output | | Compare two scans: what migrated, what is new, regression detection |
+| 0007-sarif-html-output | Planned | inventory-output | | SARIF for code-scanning dashboards, single-file HTML report |
+
+## Phase 3 - Coverage
+
+| Slice | Status | Capability | Evidence | Why now |
+|---|---|---|---|---|
+| 0008-container-image-scan | Planned | host-platform-support | | Scan an unpacked image / rootfs (`--root`) without running it |
+| 0009-more-services | Planned | service-crypto-configuration | | Databases (PostgreSQL, MySQL), mail (Postfix, Dovecot), Kerberos, DNSSEC, Kubernetes |
+| 0010-fleet-scan | Deferred | host-platform-support, inventory-output | | Many hosts over SSH with merged CBOM; after 0006 |

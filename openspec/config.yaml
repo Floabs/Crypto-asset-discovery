@@ -1,0 +1,28 @@
+schema: spec-driven
+
+context: |
+  pqc-inventory: deterministic, read-only crypto-inventory (CBOM) scanner for Linux hosts with
+  post-quantum risk classification. Python 3 standard library only at runtime; external tools
+  (openssl, ssh, gpg, syft, gitleaks ...) are optional and every scanner degrades gracefully
+  without them. Read openspec/project.md first: its invariants are non-negotiable for every change.
+  Canonical behaviour lives in openspec/specs/; ROADMAP.md is the curated index of slices.
+  Artifacts are written in English; the generated report text is German (i18n is a roadmap slice).
+
+rules:
+  proposal:
+    - State which project invariant(s) from openspec/project.md the change could affect and why it stays safe
+    - Name the Linux distribution families affected (Debian, RHEL/Fedora, SUSE, Arch, Alpine) or say "all"
+    - State what is out of scope
+  design:
+    - For every new external tool, describe the fallback when it is missing
+  tasks:
+    - Every task group lands its own unit tests (tests/unit) and, where host behaviour changes, a distro test (tests/distro)
+    - The final task of every change updates its ROADMAP.md row (status + evidence)
+
+operations:
+  apply:
+    guidance:
+      - Run `python3 -m pytest -q` and `tests/distro/run.sh` for the affected distributions before marking tasks done
+  archive:
+    guidance:
+      - Archive only with a green test suite and a CBOM that validates against CycloneDX 1.6

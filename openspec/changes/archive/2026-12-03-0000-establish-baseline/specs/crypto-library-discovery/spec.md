@@ -1,0 +1,52 @@
+## Purpose
+
+Identifies the cryptographic libraries installed on the host, the package and version that provide them, and the algorithms each one supports, so that migrations can be planned per library.
+
+## ADDED Requirements
+
+### Requirement: Detect system crypto libraries
+The scanner SHALL detect shared crypto libraries known to the dynamic linker (OpenSSL, GnuTLS, Libgcrypt, Nettle, NSS, libsodium, Mbed TLS, wolfSSL, Kerberos k5crypto, liboqs, Botan, Crypto++, libssh, libxcrypt and similar) and record their file paths.
+
+#### Scenario: OpenSSL installed
+- GIVEN libcrypto.so.3 is registered with the dynamic linker
+- WHEN the libs module runs
+- THEN the inventory contains the library "OpenSSL libcrypto" with that path
+
+### Requirement: Attribute libraries to packages and versions
+Each detected library SHALL be attributed to the installed package that owns its file and to that package's version.
+
+#### Scenario: Package lookup
+- GIVEN libssl.so.3 is owned by the installed package libssl3t64 version 3.0.13
+- WHEN the libs module runs
+- THEN the library entry lists package libssl3t64 with version 3.0.13
+
+### Requirement: Enumerate supported algorithms
+For each library the scanner SHALL enumerate supported algorithms using the library's own tooling where available (openssl list, gnutls-cli --list, ssh -Q, gpg --version) and exported dynamic symbols otherwise, and classify every algorithm.
+
+#### Scenario: Tool missing
+- GIVEN gnutls-cli is not installed
+- WHEN the libs module runs
+- THEN GnuTLS algorithms are derived from exported symbols and the scan continues
+
+### Requirement: Report PQC capability per library
+Each library SHALL be marked PQC-capable when it supports at least one ML-KEM, ML-DSA, SLH-DSA or hybrid PQ key-exchange algorithm.
+
+#### Scenario: OpenSSL 3.0
+- GIVEN OpenSSL 3.0 without the oqs provider
+- WHEN the inventory is classified
+- THEN OpenSSL libcrypto is marked not PQC-capable and the report states that no PQC algorithms are available
+
+### Requirement: Detect language-ecosystem crypto packages
+The scanner SHALL detect crypto packages of language ecosystems (Python cryptography/PyCryptodome/PyNaCl, Java Bouncy Castle, JavaScript crypto libraries) by filesystem layout, and SHALL use a syft SBOM for all non-system ecosystems when syft is installed.
+
+#### Scenario: Bouncy Castle jar
+- GIVEN /opt/app/lib/bcprov-jdk18on-1.78.1.jar exists
+- WHEN the libs module runs
+- THEN the inventory contains "Bouncy Castle (Java)" version 1.78.1 with that path
+
+### Requirement: Kernel crypto API
+The scanner SHALL record the algorithms registered in the Linux kernel crypto API from /proc/crypto as a library entry.
+
+#### Scenario: Kernel algorithms
+- WHEN /proc/crypto lists rsa and ecdh-nist-p256
+- THEN the "Linux-Kernel Crypto API" entry contains RSA and ECDH-P256
