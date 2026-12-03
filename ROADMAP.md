@@ -44,5 +44,5 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | Slice | Status | Capability | Evidence | Why now |
 |---|---|---|---|---|
 | 0008-container-image-scan | Planned | host-platform-support | | Scan an unpacked image / rootfs (`--root`) without running it |
-| 0009-more-services | Planned | service-crypto-configuration | | Databases (PostgreSQL, MySQL), mail (Postfix, Dovecot), Kerberos, DNSSEC, Kubernetes |
+| 0009-more-services | In flight | service-crypto-configuration, quantum-risk-classification | [`openspec/changes/0009-more-services/`](openspec/changes/0009-more-services/), branch `claude/project-thread-vgjd1f` | Databases (PostgreSQL, MySQL), mail (Postfix, Dovecot), Kerberos, DNSSEC, Kubernetes |
 | 0010-fleet-scan | Deferred | host-platform-support, inventory-output | | Many hosts over SSH with merged CBOM; after 0006 |
