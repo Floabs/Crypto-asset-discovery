@@ -25,7 +25,10 @@ from .configs import _proto
 MAX_READ = 2 * 1024 * 1024
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "ip6-localhost", "127.0.1.1"}
 TLS_OLD = re.compile(r"^(?:SSLv\d|TLSv?1(?:\.[01])?|TLS1[01]|VersionTLS1[01]|1\.[01])$", re.I)
-PASSWORD_LINE = re.compile(r"(?im)^(\s*[\w.-]*(?:pass(?:word)?|passwd|secret)[\w.-]*\s*[=:]).*$")
+PASSWORD_LINE = re.compile(r"(?im)^(\s*(?:-\s*)?['\"]?-{0,2}[\w.-]*(?:pass(?:word)?|passwd|secret|token|psk)"
+                           r"[\w.-]*['\"]?(?:\s*[=:]|\s+(?=[\"'\w])))\s*\S.*$")
+INLINE_SECRET = re.compile(r"(?i)\b((?:[\w.-]*[-_.])?(?:secret|password|passwd|token|psk))(\s*[=:]\s*|\s+)"
+                           r"(\"[^\"]*\"|'[^']*'|[^\s;,}=:][^\s;,}]*)")
 
 
 # ------------------------------------------------------------------- Hilfsfunktionen
@@ -64,8 +67,9 @@ def _read(path):
 
 
 def redact(text):
-    """Passwort-/Secret-Zuweisungen entfernen, bevor eine Konfiguration nach raw/ kopiert wird."""
-    return PASSWORD_LINE.sub(r"\1 [entfernt]", text)
+    """Passwort-/Secret-/Token-Zuweisungen entfernen, bevor eine Konfiguration nach raw/ kopiert wird
+    (my.cnf, postgresql.conf, TSIG ``secret "..."`` in named.conf, k3s ``token:``, ``--token=`` ...)."""
+    return PASSWORD_LINE.sub(r"\1 [entfernt]", INLINE_SECRET.sub(r"\1\2[entfernt]", text))
 
 
 def _save(ctx, prefix, root, path, text):

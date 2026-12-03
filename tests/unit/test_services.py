@@ -453,6 +453,32 @@ def test_redact_removes_password_lines():
     assert "abc" not in out and "zz" not in out and "user=x" in out
 
 
+@pytest.mark.parametrize("text,secret", [
+    ('key "tsig" { algorithm hmac-sha256; secret "c2VjcmV0MQ=="; };', "c2VjcmV0MQ=="),
+    ('    secret "c2VjcmV0Mg==";', "c2VjcmV0Mg=="),
+    ("token: K10abc::server:xyz", "K10abc"),
+    ("agent-token: agt123", "agt123"),
+    ("    - --token=tok5", "tok5"),
+    ('    - "--etcd-password=pw6"', "pw6"),
+    ("host=x user=y password=pw7  # inline", "pw7"),
+    ("control-key-file: x\nserver-key-psk: psk8", "psk8"),
+])
+def test_redact_tsig_tokens_and_inline_secrets(text, secret):
+    assert secret not in services.redact(text)
+
+
+def test_redact_keeps_harmless_lines():
+    t = "ssl_key_file = '/etc/x.key'\ndnssec-policy default;\nuser = bob\n"
+    assert services.redact(t) == t
+
+
+def test_bind_tsig_secret_not_in_raw(ctx, tmp_path):
+    w(tmp_path, "etc/bind/named.conf", 'key "xfr" {\n  algorithm hmac-sha256;\n  secret "VFNJRy1maXh0dXJlLTAwMDk=";\n};\n'
+                                      'options { dnssec-validation auto; };\n')
+    services.scan_bind(ctx, str(tmp_path))
+    assert "VFNJRy1maXh0dXJlLTAwMDk=" not in all_output(ctx)
+
+
 def test_full_fixture_root_produces_valid_cbom(ctx, tmp_path):
     w(tmp_path, "etc/postgresql/16/main/postgresql.conf", "ssl = on\n")
     w(tmp_path, "etc/my.cnf", "[mysqld]\ntls_kex = X25519MLKEM768\n")
