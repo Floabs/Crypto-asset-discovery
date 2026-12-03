@@ -6,6 +6,13 @@ Grundlagen:
   * Grover halbiert effektiv die Sicherheit symmetrischer Verfahren/Hashes; AES-128 bleibt
     nach NIST (Level 1) tragfaehig, CNSA 2.0 verlangt aber AES-256 und SHA-384/512.
   * PQC-Standards: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), SP 800-208 (LMS/XMSS).
+  * Stand 2026-12: Anthropic hat einen quasi-polynomiellen QUANTEN-Angriff auf strukturierte (Modul-)
+    Gitterprobleme veroeffentlicht (betrifft ML-KEM/ML-DSA asymptotisch; kein klassischer Fortschritt).
+    Fuer die genormten Parameter laut CIRG weit von praktisch ("galactic"), aber geringere asymptotische
+    Reserve. Daher wird zusaetzlich zur Einstufung die mathematische Basis (Feld "basis") ausgewiesen
+    und gitterbasierte PQC mit einem Hinweis (Feld "advisory") versehen; hashbasierte Signaturen
+    (SLH-DSA, LMS/XMSS) und codebasierte KEMs (HQC, Classic McEliece) sind davon nicht betroffen.
+    Quellen siehe docs/pqc-vertrauenslage.md.
 
 Status:
   broken      klassisch gebrochen / veraltet (MD5, SHA-1-Signaturen, RC4, DES, 3DES, RSA<2048 ...)
@@ -27,9 +34,34 @@ STATUS_DE = {
 }
 STATUS_ORDER = ["broken", "vulnerable", "legacy", "unknown", "hybrid", "safe"]
 
-REC_KEM = ("ML-KEM (FIPS 203); Uebergang hybrid: X25519MLKEM768 (TLS, OpenSSL >= 3.5) bzw. "
-           "mlkem768x25519-sha256 (OpenSSH >= 9.9)")
-REC_SIG = "ML-DSA (FIPS 204) oder SLH-DSA (FIPS 205); Code-/Firmware-Signatur: LMS/XMSS (SP 800-208)"
+# Mathematische Basis eines Verfahrens (Feld "basis")
+BASIS_DE = {
+    "lattice-module": "gitterbasiert (Modul-Gitter)",
+    "lattice-ntru": "gitterbasiert (NTRU-Gitter)",
+    "lattice-unstructured": "gitterbasiert (unstrukturiert)",
+    "hash": "hashbasiert",
+    "code": "codebasiert",
+    "classical": "klassisch (Faktorisierung/dlog)",
+    "symmetric": "symmetrisch/Hash",
+}
+LATTICE_STRUCTURED = ("lattice-module", "lattice-ntru")
+PQ_BASES = ("lattice-module", "lattice-ntru", "lattice-unstructured", "hash", "code")
+
+ADV_MODULE = ("Gitterbasiert (Modul-LWE/SIS): seit 2026-11 existiert ein theoretischer quasi-polynomieller "
+              "Quantenangriff; fuer genormte Parameter derzeit weit von praktisch. Hoechste Stufe "
+              "(ML-KEM-1024/ML-DSA-87), Hybride mit anderer mathematischer Basis und Krypto-Agilitaet einplanen")
+ADV_NTRU = ("Gitterbasiert (NTRU): strukturiertes Gitter, Einfluss der Modul-Gitter-Ergebnisse von 2026-11 noch "
+            "ungeklaert - beobachten, Krypto-Agilitaet einplanen")
+ADV_HYBRID = ("Hybrid klassisch + Gitter: schuetzt gegen klassische Gitter-Fortschritte, gegen Quanten-"
+              "angreifer traegt nur der Gitteranteil; Krypto-Agilitaet einplanen")
+ADV_HASH = ("Hashbasiert: Sicherheit beruht nur auf der Hashfunktion, von den Gitter-Ergebnissen 2026-11 "
+            "nicht betroffen - bevorzugt fuer langlebige Signaturen, Firmware und Vertrauensanker")
+ADV_CODE = "Codebasiert: von den Gitter-Ergebnissen 2026-11 nicht betroffen - Alternative zu ML-KEM"
+
+REC_KEM = ("ML-KEM (FIPS 203), moeglichst ML-KEM-1024, Uebergang hybrid: X25519MLKEM768 (TLS, OpenSSL >= 3.5) "
+           "bzw. mlkem768x25519-sha256 (OpenSSH >= 9.9), krypto-agil umsetzen")
+REC_SIG = ("ML-DSA (FIPS 204), moeglichst ML-DSA-87, langlebige Signaturen/Vertrauensanker: SLH-DSA (FIPS 205), "
+           "Code-/Firmware-Signatur: LMS/XMSS (SP 800-208)")
 REC_AES = "AES-256 (CNSA 2.0)"
 REC_HASH = "SHA-384/SHA-512 oder SHA3-384/512 (CNSA 2.0)"
 REC_NOW = "Sofort ersetzen - bereits klassisch unsicher"
@@ -55,11 +87,15 @@ def _bits(s):
     return int(m.group(1)) if m else None
 
 
-def _r(name, primitive, status, level, rec, threat=None, cnsa2=None, family=None, bits=None):
+def _r(name, primitive, status, level, rec, threat=None, cnsa2=None, family=None, bits=None, basis=None,
+       advisory=None):
+    if basis is None:
+        basis = "classical" if threat == "Shor" or status == "vulnerable" else "symmetric"
     return {"name": name, "primitive": primitive, "status": status, "nist_level": level,
             "recommendation": rec, "threat": threat,
             "cnsa2": (status == "safe") if cnsa2 is None else cnsa2,
-            "family": family or name.split("-")[0], "classical_bits": bits}
+            "family": family or name.split("-")[0], "classical_bits": bits,
+            "basis": basis, "advisory": advisory}
 
 
 def classify(raw):
@@ -80,32 +116,50 @@ def classify(raw):
     for rx, name in hyb:
         if re.search(rx, s):
             return _r(name, "kem", "hybrid", 3 if "1024" not in name else 5,
-                      "Gut - Hybrid-Verfahren; langfristig reines ML-KEM-1024 fuer CNSA 2.0",
-                      cnsa2=False, family="Hybrid-KEM")
+                      "Gut - Hybrid-Verfahren; langfristig ML-KEM-1024 (CNSA 2.0)",
+                      cnsa2=False, family="Hybrid-KEM",
+                      basis="lattice-ntru" if "ntru" in name.lower() else "lattice-module", advisory=ADV_HYBRID)
     m = re.search(r"ml-?kem-?(512|768|1024)|kyber-?(512|768|1024)", s)
     if m:
         p = m.group(1) or m.group(2)
         return _r("ML-KEM-" + p, "kem", "safe", {"512": 1, "768": 3, "1024": 5}[p],
-                  "PQC-Standard FIPS 203", cnsa2=(p == "1024"), family="ML-KEM")
+                  "PQC-Standard FIPS 203" + ("" if p == "1024" else "; hoechste Stufe ML-KEM-1024 bevorzugen"),
+                  cnsa2=(p == "1024"), family="ML-KEM", basis="lattice-module", advisory=ADV_MODULE)
     if re.search(r"\bml-?kem\b", s):
-        return _r("ML-KEM", "kem", "safe", 3, "PQC-Standard FIPS 203", family="ML-KEM")
+        return _r("ML-KEM", "kem", "safe", 3, "PQC-Standard FIPS 203; Parametersatz pruefen (ML-KEM-1024)",
+                  cnsa2=False, family="ML-KEM", basis="lattice-module", advisory=ADV_MODULE)
     m = re.search(r"ml-?dsa-?(44|65|87)|dilithium-?([235])", s)
     if m:
         p = m.group(1) or {"2": "44", "3": "65", "5": "87"}[m.group(2)]
         return _r("ML-DSA-" + p, "signature", "safe", {"44": 2, "65": 3, "87": 5}[p],
-                  "PQC-Standard FIPS 204", cnsa2=(p == "87"), family="ML-DSA")
+                  "PQC-Standard FIPS 204" + ("" if p == "87" else "; hoechste Stufe ML-DSA-87 bevorzugen"),
+                  cnsa2=(p == "87"), family="ML-DSA", basis="lattice-module", advisory=ADV_MODULE)
     if re.search(r"\bml-?dsa\b", s):
-        return _r("ML-DSA", "signature", "safe", 3, "PQC-Standard FIPS 204", family="ML-DSA")
+        return _r("ML-DSA", "signature", "safe", 3, "PQC-Standard FIPS 204; Parametersatz pruefen (ML-DSA-87)",
+                  cnsa2=False, family="ML-DSA", basis="lattice-module", advisory=ADV_MODULE)
     if re.search(r"slh-?dsa|sphincs", s):
-        return _r("SLH-DSA", "signature", "safe", 1, "PQC-Standard FIPS 205", family="SLH-DSA")
+        return _r("SLH-DSA", "signature", "safe", 1, "PQC-Standard FIPS 205 (hashbasiert, nicht Teil von CNSA 2.0)",
+                  cnsa2=False, family="SLH-DSA", basis="hash", advisory=ADV_HASH)
     if re.search(r"\b(lms|hss|xmss(mt)?)\b", s):
         return _r(re.search(r"lms|hss|xmss(mt)?", s).group(0).upper(), "signature", "safe", 3,
-                  "Zustandsbehaftete hashbasierte Signatur (SP 800-208)")
+                  "Zustandsbehaftete hashbasierte Signatur (SP 800-208, CNSA 2.0 fuer Firmware/Software)",
+                  basis="hash", advisory=ADV_HASH)
     if re.search(r"falcon|fn-?dsa", s):
-        return _r("FN-DSA (Falcon)", "signature", "safe", 1, "PQC (FIPS 206, Entwurf)", family="FN-DSA")
-    if re.search(r"frodo|\bhqc\b|\bbike\b|mceliece", s):
-        return _r(re.search(r"frodo|hqc|bike|mceliece", s).group(0).upper(), "kem", "safe", 1,
-                  "PQC-KEM (nicht NIST-standardisiert bzw. alternativ)")
+        return _r("FN-DSA (Falcon)", "signature", "safe", 1, "PQC (FIPS 206, Entwurf; nicht Teil von CNSA 2.0)",
+                  cnsa2=False, family="FN-DSA", basis="lattice-ntru", advisory=ADV_NTRU)
+    if re.search(r"frodo", s):
+        return _r("FrodoKEM", "kem", "safe", 1, "PQC-KEM auf unstrukturiertem Gitter (nicht NIST-standardisiert)",
+                  cnsa2=False, family="FrodoKEM", basis="lattice-unstructured",
+                  advisory="Unstrukturiertes Gitter (LWE): von den Modul-Gitter-Ergebnissen 2026-11 nicht betroffen")
+    if re.search(r"sntrup|ntru-?prime|\bntru\b", s):
+        return _r("NTRU", "kem", "safe", 1, "PQC-KEM (nicht NIST-standardisiert); ML-KEM-1024 bzw. Hybrid",
+                  cnsa2=False, family="NTRU", basis="lattice-ntru", advisory=ADV_NTRU)
+    m = re.search(r"\bhqc\b|\bbike\b|mceliece", s)
+    if m:
+        n = {"hqc": "HQC", "bike": "BIKE", "mceliece": "Classic-McEliece"}[m.group(0)]
+        return _r(n, "kem", "safe", 1,
+                  "Codebasierter PQC-KEM (HQC: 2025 von NIST als zweiter KEM ausgewaehlt, Norm in Arbeit; "
+                  "nicht Teil von CNSA 2.0)", cnsa2=False, family=n, basis="code", advisory=ADV_CODE)
 
     # ------------------------------------------------- klassisch asymmetrisch (Shor)
     if re.search(r"ed25519", s):
