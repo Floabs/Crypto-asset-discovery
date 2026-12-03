@@ -13,11 +13,12 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sys
 import uuid
 
 from . import __version__
-from .diff import KIND_TEXT, STATUS_SEV, _esc, _when, parse_priority, prio_label
+from .diff import _CTRL, KIND_TEXT, STATUS_SEV, _esc, _when, parse_priority, prio_label
 from .i18n import DEFAULT_LANG, LANGS, Translator
 from .output import GENERATED_NAMES, PRIO_DE, _basis, _st
 
@@ -40,6 +41,7 @@ E_MISSING = "Datei oder Verzeichnis nicht gefunden: %s"
 E_NOSCANS = "Keine Scans in %s (weder cbom.cdx.json noch Unterverzeichnisse mit cbom.cdx.json)"
 E_JSON = "Keine gueltige JSON-Datei: %s (%s)"
 E_DIR = "Verzeichnis nicht lesbar: %s (%s)"
+E_INTERNAL = "Eingaben konnten nicht zusammengefuehrt werden (%s); bitte die Eingabe-CBOMs pruefen"
 E_NOTCDX = "Keine CycloneDX-BOM: %s"
 E_SHAPE = "Unerwarteter Aufbau der CBOM %s: Feld %s"
 E_FOREIGN = "Keine CBOM von pqc-inventory (metadata.tools nennt pqc-inventory nicht): %s"
@@ -242,22 +244,38 @@ def load_all(inputs):
         kept.append(s)
     used, count = set(), {}
     for s in kept:
-        count[s.hostname] = count.get(s.hostname, 0) + 1
-        label = s.hostname if count[s.hostname] == 1 else "%s#%d" % (s.hostname, count[s.hostname])
-        n = count[s.hostname]
+        base = _label_base(s.hostname)
+        count[base] = count.get(base, 0) + 1
+        n = count[base]
+        label = base if n == 1 else "%s#%d" % (base, n)
         while label in used:
             n += 1
-            label = "%s#%d" % (s.hostname, n)
+            label = "%s#%d" % (base, n)
         used.add(label)
         s.label = label
-    for name in sorted(h for h, n in count.items() if n > 1):
-        caveats.append({"code": "same_hostname", "hostname": name,
-                        "labels": [s.label for s in kept if s.hostname == name]})
+    for base in sorted(h for h, n in count.items() if n > 1):
+        caveats.append({"code": "same_hostname", "hostname": base,
+                        "labels": [s.label for s in kept if _label_base(s.hostname) == base]})
     return kept, caveats
 
 
+def _label_base(hostname):
+    """Host-Label fuer bom-refs, Fundorte (label:/pfad) und pqc:hosts: nur Zeichen aus Hostnamen, damit ein Host mit
+    dem Namen "evil, db01" oder "x:/pfad" keine fremde Herkunft vortaeuschen kann (Review 0010). Der echte Name bleibt
+    der Name der Host-Komponente."""
+    label = re.sub(r"[^A-Za-z0-9._-]", "_", hostname)[:253]
+    return label or "host"
+
+
+def _when_safe(ts):
+    try:
+        return _when(ts)
+    except (OverflowError, ValueError):
+        return None
+
+
 def _sort_time(ts):
-    t = _when(ts)
+    t = _when_safe(ts)
     return t.strftime("%Y-%m-%dT%H:%M:%S.%f") if t else "~" + (ts or "")
 
 
@@ -272,10 +290,11 @@ def _category(c):
     return "algorithm" if _is_algorithm(c) else "finding"
 
 
-def _worst(variants):
-    """Algorithmus-Variante mit dem schlechtesten Status; Gleichstand -> kanonisch kleinste (deterministisch)."""
-    return max(variants, key=lambda kv: (STATUS_SEV.get(_props(kv[1]).get("pqc:status") or "unknown", 2),
-                                         [-ord(ch) for ch in kv[0]]))
+def _worst(forms):
+    """Algorithmus-Form mit dem schlechtesten Status; bei Gleichstand die auf den meisten Hosts, dann die des ersten
+    Hosts. So kann ein einzelner Host mit gleichem Status nicht Name oder Basis fuer die ganze Flotte setzen."""
+    return max(forms.values(), key=lambda f: (STATUS_SEV.get(_props(f["body"]).get("pqc:status") or "unknown", 2),
+                                              f["hosts"], -f["first"]))["body"]
 
 
 def merge(scans, caveats, name="fleet"):
@@ -284,7 +303,7 @@ def merge(scans, caveats, name="fleet"):
     algo_forms = {}     # ref -> {canon: comp}
     order = []          # Schluessel in Reihenfolge des ersten Auftretens (Host-Reihenfolge, dann CBOM-Reihenfolge)
     host_keys = {}      # label -> {ref: [Schluessel]}
-    for s in scans:
+    for si, s in enumerate(scans):
         keys = host_keys.setdefault(s.label, {})
         for c in s.bom.get("components") or []:
             cat = _category(c)
@@ -307,21 +326,24 @@ def merge(scans, caveats, name="fleet"):
             canon = _canon(body)
             ref = c["bom-ref"]
             if cat == "algorithm":
-                algo_forms.setdefault(ref, {})[canon] = body
+                form = algo_forms.setdefault(ref, {}).setdefault(canon, {"body": body, "hosts": 0, "first": si})
+                form["hosts"] += 1
                 key = (ref, None)
             else:
                 key = (ref, canon)
             v = variants.get(key)
             if v is None:
                 v = variants[key] = {"comp": body, "hosts": [], "occ": set(), "first": s.label,
-                                     "usage": {k: [] for k in spec}, "used_on": [], "platforms": set()}
+                                     "usage": {k: [] for k in spec}, "used_on": [], "platforms": set(),
+                                     "host_set": set()}
                 order.append(key)
-            if s.label not in v["hosts"]:
+            if s.label not in v["host_set"]:
+                v["host_set"].add(s.label)
                 v["hosts"].append(s.label)
             for k, val in usage.items():
                 v["usage"][k].append(val)
             if "pqc:found_by" in usage and set(usage["pqc:found_by"].split(", ")) - {"library", ""} \
-                    and s.label not in v["used_on"]:
+                    and (not v["used_on"] or v["used_on"][-1] != s.label):
                 v["used_on"].append(s.label)
             if platform is not None:
                 v["platforms"].add(str(platform))
@@ -334,15 +356,17 @@ def merge(scans, caveats, name="fleet"):
     conflicts = []
     for ref, forms in sorted(algo_forms.items()):
         v = variants[(ref, None)]
-        v["comp"] = _worst(sorted(forms.items()))[1]
+        v["comp"] = _worst(forms)
         if len(forms) > 1:
             conflicts.append(v["comp"].get("name") or ref)
         if v["platforms"]:
             # eine Plattform fuer alle Hosts, sonst "generic" (CycloneDX-1.6-Enum)
             plat = v["platforms"].pop() if len(v["platforms"]) == 1 else "generic"
-            cp = v["comp"]["cryptoProperties"]
-            v["comp"] = dict(v["comp"], cryptoProperties=dict(
-                cp, algorithmProperties=dict(cp["algorithmProperties"], implementationPlatform=plat)))
+            cp = v["comp"].get("cryptoProperties")
+            ap = cp.get("algorithmProperties") if isinstance(cp, dict) else None
+            if isinstance(ap, dict):
+                v["comp"] = dict(v["comp"], cryptoProperties=dict(
+                    cp, algorithmProperties=dict(ap, implementationPlatform=plat)))
     if conflicts:
         caveats.append({"code": "algorithm_conflict", "names": sorted(conflicts)})
     for key in order:
@@ -353,7 +377,7 @@ def merge(scans, caveats, name="fleet"):
             if not vals:
                 continue
             if how == "sum":
-                total = sum(int(x) for x in vals if x.isdigit())
+                total = sum(int(x) for x in vals if re.fullmatch(r"[0-9]{1,15}", x))
                 extra.append({"name": k, "value": str(total)})
             else:
                 items = sorted({x for val in vals for x in val.split(", ") if x})
@@ -370,11 +394,14 @@ def merge(scans, caveats, name="fleet"):
     for key in order:
         by_ref.setdefault(key[0], []).append(key)
 
+    last = {}       # base -> letzter vergebener Zaehler (linear statt quadratisch bei vielen gleichen refs)
+
     def unique(base):
-        r, n = base, 1
+        r, n = base, last.get(base, 1)
         while r in used:
             n += 1
             r = "%s#%d" % (base, n)
+        last[base] = n
         used.add(r)
         return r
     for ref, keys in by_ref.items():
@@ -437,7 +464,7 @@ def merge(scans, caveats, name="fleet"):
             dep_list.append(e)
 
     doc = _summary(scans, comps, caveats, name)
-    stamps = [(_when(s.timestamp), s.timestamp) for s in scans if _when(s.timestamp)]
+    stamps = [(_when_safe(s.timestamp), s.timestamp) for s in scans if _when_safe(s.timestamp)]
     meta = {"lifecycles": [{"phase": "operations"}],
             "tools": {"components": [{"type": "application", "name": "pqc-inventory", "version": __version__,
                                       "description": "Krypto-Inventar/CBOM-Scanner fuer Linux-Hosts (merge)"}]},
@@ -523,9 +550,30 @@ def _kind(c):
     return ref.split(":", 1)[0] if ":" in ref else (c.get("type") or "")
 
 
+_AUTOLINK = re.compile(r"(?i)(://|www\.)")
+
+
+def _md(x):
+    """_esc aus diff.py plus: keine Hervorhebung (*, _, ~) und keine GFM-Autolinks (http://, www.) aus Werten der
+    Eingaben (Review 0010). U+2060 (WORD JOINER) trennt nur unsichtbar."""
+    s = _esc(x)
+    for a in ("*", "_", "~"):
+        s = s.replace(a, "\\" + a)
+    return _AUTOLINK.sub(lambda m: "\u2060" + m.group(1)[0] + "\u2060" + m.group(1)[1:], s)
+
+
+MAX_TRANSLATE = 512
+
+
+def _tr(t, s):
+    """Text aus einer Eingabe-CBOM uebersetzen; ueberlange Werte bleiben, wie sie sind (die Vorlagen-Regexe von
+    Translator.text waeren auf praeparierten Werten sonst sehr langsam, Review 0010)."""
+    return t.text(s) if isinstance(s, str) and len(s) <= MAX_TRANSLATE else s
+
+
 def _table(header, rows):
-    out = ["| " + " | ".join(_esc(h) for h in header) + " |", "|" + "---|" * len(header)]
-    out += ["| " + " | ".join(_esc(x) for x in r) + " |" for r in rows]
+    out = ["| " + " | ".join(_md(h) for h in header) + " |", "|" + "---|" * len(header)]
+    out += ["| " + " | ".join(_md(x) for x in r) + " |" for r in rows]
     return out
 
 
@@ -541,7 +589,7 @@ def to_markdown(bom, doc, lang=DEFAULT_LANG):
     kinds = KIND_TEXT.get(lang, KIND_TEXT["de"])
     f = doc["fleet"]
     yn = lambda v: "-" if v is None else t("ja") if v else t("nein")
-    L = [t("# Krypto-Inventar der Flotte – %s", _esc(doc["name"])), ""]
+    L = [t("# Krypto-Inventar der Flotte – %s", _md(doc["name"])), ""]
     L += _table([t("Eigenschaft"), t("Wert")], [
         [t("Hosts"), f["hosts"]], [t("Fundstellen (eindeutig)"), f["findings"]],
         [t("Fundstellen auf allen Hosts zusammen"), f["finding_instances"]],
@@ -573,8 +621,8 @@ def to_markdown(bom, doc, lang=DEFAULT_LANG):
         L += ["", "### %s (%d)" % (t.text(PRIO_DE[p]), len(rows)), ""]
         L += _table([t("Hosts"), t("Status"), t("Art"), t("Name"), t("Ort"), t("Begruendung")],
                     [[_hosts_cell(c), _st(_props(c).get("pqc:status") or "unknown", t), kinds.get(_kind(c), _kind(c)),
-                      t.text(c.get("name")) if _kind(c) in GENERATED_NAMES else c.get("name"), _first_location(c),
-                      t.text(_props(c).get("pqc:priority_reason") or "")] for c in rows[:MAX_ROWS]])
+                      _tr(t, c.get("name")) if _kind(c) in GENERATED_NAMES else c.get("name"), _first_location(c),
+                      _tr(t, _props(c).get("pqc:priority_reason") or "")] for c in rows[:MAX_ROWS]])
         if len(rows) > MAX_ROWS:
             L += ["", t("%s von %s Fundstellen angezeigt", MAX_ROWS, len(rows))]
     if not any_rows:
@@ -608,23 +656,23 @@ def to_markdown(bom, doc, lang=DEFAULT_LANG):
 def _caveat(t, c):
     code = c["code"]
     if code == "duplicate_input":
-        return t("Eingabe %s ist identisch mit %s und wurde nur einmal gezaehlt.", _esc(c["source"]), _esc(c["same_as"]))
+        return t("Eingabe %s ist identisch mit %s und wurde nur einmal gezaehlt.", _md(c["source"]), _md(c["same_as"]))
     if code == "skipped_fleet":
-        return t("%s ist eine zusammengefuehrte Flotten-CBOM und wurde uebersprungen.", _esc(c["source"]))
+        return t("%s ist eine zusammengefuehrte Flotten-CBOM und wurde uebersprungen.", _md(c["source"]))
     if code == "same_hostname":
         return t("Mehrere Scans mit dem Hostnamen %s (%s): wiederholte Scans eines Hosts oder geklonte Maschinen. "
-                 "Bei wiederholten Scans nur den neuesten angeben.", _esc(c["hostname"]),
-                 _esc(", ".join(c["labels"])))
+                 "Bei wiederholten Scans nur den neuesten angeben.", _md(c["hostname"]),
+                 _md(", ".join(c["labels"])))
     if code == "tool_versions":
         return t("Unterschiedliche pqc-inventory-Versionen (%s): Einstufungen koennen sich zwischen Hosts deshalb "
-                 "unterscheiden.", _esc(", ".join(c["versions"])))
+                 "unterscheiden.", _md(", ".join(c["versions"])))
     if code == "mixed_root":
         return t("Nicht alle Hosts wurden als root gescannt (ohne root: %s): dort koennen private Schluessel und "
-                 "Konfigurationen fehlen.", _esc(", ".join(c["without_root"])))
+                 "Konfigurationen fehlen.", _md(", ".join(c["without_root"])))
     if code == "algorithm_conflict":
         return t("Verfahren auf verschiedenen Hosts unterschiedlich eingestuft (%s): die schlechteste Einstufung gilt.",
-                 _esc(", ".join(c["names"])))
-    return _esc(code)
+                 _md(", ".join(c["names"])))
+    return _md(code)
 
 
 # ------------------------------------------------------------------------------------------------ Kommandozeile
@@ -655,6 +703,11 @@ def build_parser(t):
     return ap
 
 
+def _err(msg):
+    """Meldung auf stderr ohne Steuerzeichen (Verzeichnisnamen aus der Expansion sind Eingabedaten)."""
+    sys.stderr.write("pqc-inventory merge: %s\n" % _CTRL.sub("?", msg))
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)      # Aufruffehler: argparse, Exit-Code 2
@@ -663,19 +716,24 @@ def main(argv=None):
     try:
         scans, caveats = load_all(resolve_inputs(args.scans, out))
         bom, doc = merge(scans, caveats, args.name)
+        report = to_markdown(bom, doc, args.lang)
     except InputError as ex:
-        sys.stderr.write("pqc-inventory merge: %s\n" % t(*ex.args))
+        _err(t(*ex.args))
+        return EXIT_ERROR
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as ex:
+        # Rueckhalt: eine praeparierte Eingabe darf nie einen Traceback und nie Exit 1 (= P1) ausloesen
+        _err(t(E_INTERNAL, "%s: %s" % (type(ex).__name__, str(ex)[:200])))
         return EXIT_ERROR
     try:
         os.makedirs(out, exist_ok=True)
         bodies = {CBOM: json.dumps(bom, indent=2, ensure_ascii=False) + "\n",
-                  "report.md": to_markdown(bom, doc, args.lang),
+                  "report.md": report,
                   "summary.json": json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n"}
         for n in OUTPUTS:
             with open(os.path.join(out, n), "w", encoding="utf-8", errors="replace") as fh:
                 fh.write(bodies[n])
     except OSError as ex:
-        sys.stderr.write("pqc-inventory merge: %s: %s\n" % (out, ex.strerror or ex))
+        _err("%s: %s" % (out, ex.strerror or ex))
         return EXIT_ERROR
     fl = doc["fleet"]
     print(t("%d Host(s), %d Fundstellen (%d auf allen Hosts zusammen), P1: %d", fl["hosts"], fl["findings"],

@@ -74,6 +74,16 @@ extracts CBOMs; the merge reuses its loader helpers.
     i18n coverage test checks them. Priority reasons from the scans go through `Translator.text` like in 0006.
     cbom.cdx.json and summary.json are language-neutral.
 
+13. **Hardening from the security review gate.** Host labels keep only `[A-Za-z0-9._-]` (other characters become
+    `_`; the real name stays the host component's name), so a host called `evil, db01` cannot appear as `db01` in
+    `pqc:hosts` or in `label:/path` locations. An algorithm conflict is resolved by worst status, then the form found
+    on most hosts, then the first host: one host can make a status worse but cannot rename or reclassify the basis
+    of an algorithm for the fleet. Report cells additionally neutralise emphasis (`*`, `_`, `~`) and GFM autolinks
+    (`://`, `www.` split by U+2060). Input text longer than 512 characters is not run through the translation
+    templates (their regexes are slow on crafted text). Unexpected value types or out-of-range timestamps end in
+    exit 2 with a message, never a traceback or exit 1; error messages carry no control characters.
+    `diff._when` now returns None for timestamps that overflow `datetime` (also fixes `diff`).
+
 ## Risks / Trade-offs
 
 - Content-based dedupe splits a finding into variants when any property differs, including file owner or the list

@@ -733,6 +733,8 @@ UI = {
     "Als root gescannt": "Scanned as root",
     "Verfahren in Verwendung": "Algorithms in use",
     "Verzeichnis nicht lesbar: %s (%s)": "Directory not readable: %s (%s)",
+    "Eingaben konnten nicht zusammengefuehrt werden (%s); bitte die Eingabe-CBOMs pruefen":
+        "The inputs could not be merged (%s); please check the input CBOMs",
     "Verfahren insgesamt (inkl. nur von Bibliotheken angeboten)": "Algorithms in total (incl. only offered by libraries)",
     "Verfahren in Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)":
         "Algorithms in use (keys, certificates, protocols, binaries, configurations)",

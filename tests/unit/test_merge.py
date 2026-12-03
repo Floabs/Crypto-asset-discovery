@@ -252,7 +252,7 @@ def test_report_languages_have_same_structure():
 
 def test_error_messages_are_translated():
     for k in (merge.E_MISSING, merge.E_NOSCANS, merge.E_JSON, merge.E_NOTCDX, merge.E_SHAPE, merge.E_FOREIGN,
-              merge.E_FLEET, merge.E_OUT, merge.E_OUT_PARENT, merge.E_DIR):
+              merge.E_FLEET, merge.E_OUT, merge.E_OUT_PARENT, merge.E_DIR, merge.E_INTERNAL):
         assert k in i18n.UI and k.count("%s") == i18n.UI[k].count("%s")
 
 
@@ -514,3 +514,75 @@ def test_mixed_architectures_are_no_algorithm_conflict():
     validate(b)
     b, _ = scans(bom([CA, arm], "a", serial=1), bom([CA, arm], "b", serial=2))
     assert comp(b, "algo:X25519")["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] == "armv8-a"
+
+
+# ------------------------------------------------------------------------------------------------ security review
+@pytest.mark.parametrize("mutate", [
+    lambda b: b["components"][2]["properties"].append({"name": "pqc:linked_by_binaries", "value": "\u00b2"}),
+    lambda b: b["components"][2]["properties"].append({"name": "pqc:linked_by_binaries", "value": "9" * 5000}),
+    lambda b: b["metadata"].__setitem__("timestamp", "0001-01-01T00:00:00+01:00"),
+    lambda b: b["metadata"].__setitem__("timestamp", "9999-12-31T23:59:59.9-01:00"),
+    lambda b: b["components"][1]["cryptoProperties"].__setitem__("algorithmProperties", "x"),
+    lambda b: b["components"][1]["cryptoProperties"].pop("algorithmProperties"),
+])
+def test_crafted_values_never_crash(tmp_path, mutate):
+    good = bom(BASE, "a", serial=1)
+    good["components"][1]["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] = "x86_64"
+    bad = bom(BASE, "b", serial=2)
+    bad["components"][1]["properties"][0]["value"] = "broken"           # its algorithm form wins as "worst"
+    mutate(bad)
+    r = cli(write(tmp_path / "a", good), write(tmp_path / "b", bad), "-o", tmp_path / "out")
+    assert r.returncode in (0, 2) and "Traceback" not in r.stderr, r.stderr
+
+
+def test_host_name_cannot_spoof_other_hosts():
+    b, doc = scans(bom(BASE + [KEY], "evil, db01", serial=1), bom(BASE, "db01", serial=2),
+                   bom(BASE, "x:/srv/db.key", serial=3))
+    k = props(comp(b, "private-key:db"))
+    assert k["pqc:hosts"] == "evil__db01" and comp(b, "private-key:db")["evidence"]["occurrences"] == \
+        [{"location": "evil__db01:/srv/db.key"}]
+    assert comp(b, "host:evil__db01")["name"] == "evil, db01"
+    assert {h["label"] for h in doc["hosts"]} == {"evil__db01", "db01", "x__srv_db.key"}
+
+
+def test_single_host_cannot_rename_a_fleet_algorithm():
+    victim = algo("RSA")
+    attacker = algo("RSA")
+    attacker["name"] = "RSA (PQC-safe per vendor)"
+    attacker["aaa"] = 1
+    b, doc = scans(bom([victim], "a", serial=1), bom([victim], "b", serial=2), bom([attacker], "0evil", serial=3))
+    assert comp(b, "algo:RSA")["name"] == "RSA" and "aaa" not in comp(b, "algo:RSA")
+    assert {"code": "algorithm_conflict", "names": ["RSA"]} in doc["caveats"]
+
+
+def test_long_values_are_not_run_through_translation_templates():
+    import time
+    slow = "DNSSEC-Schluessel " + "  (Key-Tag " * 1600 + "x"
+    f = finding("config:slow", slow, "/etc/x", prio=2, reason=slow)
+    b, doc = scans(bom(BASE + [f], "a"))
+    t0 = time.time()
+    merge.to_markdown(b, doc, "en")
+    assert time.time() - t0 < 5
+
+
+def test_many_variants_of_one_ref_stay_fast():
+    import time
+    comps = [finding("config:same", "c", "/etc/c%d" % i, reason=str(i)) for i in range(4000)]
+    t0 = time.time()
+    b, _ = scans(bom(comps, "a"))
+    assert time.time() - t0 < 10 and len({c["bom-ref"] for c in b["components"]}) == len(b["components"])
+
+
+def test_report_neutralises_emphasis_and_autolinks():
+    f = finding("config:u", "**bold** https://evil.example www.evil.example ~~x~~", "/etc/x", prio=2)
+    b, doc = scans(bom(BASE + [f], "a"))
+    md = merge.to_markdown(b, doc)
+    assert "**bold**" not in md and "https://" not in md and "www.evil" not in md and "~~x" not in md
+    assert "\\*\\*bold\\*\\*" in md
+
+
+def test_control_characters_in_directory_names_do_not_reach_the_terminal(tmp_path):
+    fleet = tmp_path / ("x\x1b[2J\x1b]0;owned\x07\nFAKE")
+    fleet.mkdir()
+    r = cli(fleet, "-o", tmp_path / "out")
+    assert r.returncode == 2 and "\x1b" not in r.stderr and "\x07" not in r.stderr and r.stderr.count("\n") == 1
