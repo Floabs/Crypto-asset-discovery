@@ -175,7 +175,7 @@ pqc-inventory merge web01/ db01/ app.cdx.json -o flotte/ --name produktion --lan
 ```
 
 Führt fertige Scans vieler Hosts offline zu einer Flotte zusammen; gescannt wird dabei nichts (die Scans selbst
-laufen wie gewohnt auf jedem Host, Sammeln per SSH ist eine eigene Roadmap-Zeile). Ein `SCAN` ist ein
+laufen wie gewohnt auf jedem Host oder per `pqc-inventory ssh`, siehe unten). Ein `SCAN` ist ein
 Scan-Ausgabeverzeichnis, eine `cbom.cdx.json` von pqc-inventory oder ein Verzeichnis, dessen direkte
 Unterverzeichnisse Scans sind. Ergebnis in `-o DIR` (Standard `./pqc-inventory-fleet-<datum>`):
 
@@ -195,6 +195,38 @@ Einstufung) werden als Einschränkung genannt. Verfahren werden getrennt nach *i
 sie genutzt werden) und *nur von Bibliotheken angeboten* aufgeführt. Die Reihenfolge der Argumente ändert nichts an der Ausgabe.
 Exit-Code `0` = keine P1-Fundstelle in der Flotte, `1` = mindestens eine, `2` = Aufruf- oder Eingabefehler (z. B.
 keine CBOM von pqc-inventory, bereits zusammengeführte Flotten-CBOM, Ausgabeverzeichnis = Eingabe).
+
+## Mehrere Hosts per SSH scannen
+
+```bash
+pqc-inventory ssh web01 admin@db01 -o scans/ --merge                 # scans/web01, scans/db01, scans/_fleet
+pqc-inventory ssh --hosts hosts.txt -j 8 --sudo -o scans/ -- --fast  # Optionen nach -- gehen an jeden Scan
+pqc-inventory ssh v6=ssh://root@[fe80::1]:2222 -o scans/            # NAME=ZIEL legt den Verzeichnisnamen fest
+```
+
+Führt den unveränderten, read-only Scan per SSH auf jedem Host aus und legt jede Ausgabe als `DIR/<host>/` ab,
+also genau das Layout, das `pqc-inventory merge DIR` liest; `--merge` erledigt das am Ende nach `DIR/_fleet/`.
+
+- **SSH des Bedieners:** es läuft der OpenSSH-Client mit deiner `~/.ssh/config`, deinem Agent und deinen
+  `known_hosts` (`-F` für eine andere Konfiguration, Sprunghosts per `ProxyJump`), immer mit `BatchMode=yes`: keine
+  Passwortabfrage, keine gespeicherten Zugangsdaten. `--sudo` startet den Scan mit `sudo -n` (ohne Passwort).
+- **Nichts wird auf dem Ziel installiert:** pqc-inventory geht als Zip-Anwendung über die SSH-Verbindung, läuft in
+  einem privaten `mktemp -d`-Verzeichnis (Modus 0700) und das Verzeichnis wird beim Beenden gelöscht, auch wenn der
+  Scan scheitert oder die Verbindung abbricht. Das Ziel braucht Python >= 3.8 (`--python`), `sh`, `mktemp` und
+  `tar`; welche optionalen Werkzeuge (openssl, gpg, ...) dort fehlen, steht wie gewohnt im Report des Hosts.
+  Nur ein hart beendeter Zielprozess (SIGKILL, Stromausfall) kann `/tmp/pqcinv.XXXXXX` zurücklassen.
+- **Rückgabe ist nicht vertrauenswürdig:** angenommen werden nur reguläre Dateien und Verzeichnisse mit relativen
+  Namen, höchstens `--max-output-mb` (Standard 512) und 10 000 Dateien je Host, mit `cbom.cdx.json`; erst dann wird
+  das Ergebnis nach `DIR/<host>/` verschoben.
+- **Teilausfälle:** ein Host, der nicht erreichbar ist oder scheitert, hält die anderen nicht auf. `DIR/ssh-run.json`
+  nennt je Host Ziel, Status (`ok`, `p1`, `skipped`, `failed`), Exit-Code, Dauer, Fehler und die ssh-Kommandozeile.
+  Ein erneuter Lauf mit demselben `-o` überspringt Hosts mit vorhandenem Ergebnis (`--rescan` scannt sie neu).
+- `-j N` Hosts parallel (Standard 4), `--timeout S` je Host (Standard 3600), `--lang de|en`, Ctrl-C beendet alle
+  Verbindungen und verwirft Teilergebnisse.
+
+Exit-Code `0` = alle Hosts gesammelt, keine P1-Fundstelle; `1` = alle gesammelt, P1 auf mindestens einem Host (bzw.
+in der Flotte mit `--merge`); `2` = Aufruffehler (z. B. ein Ziel, das mit `-` beginnt, `-o` nach `--`); `3` = mindestens
+ein Host fehlgeschlagen.
 
 ## Optionen
 

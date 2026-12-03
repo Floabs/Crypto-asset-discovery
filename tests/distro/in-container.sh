@@ -105,3 +105,49 @@ PYEOF
 mrc=0; pqc-inventory merge /out/fleet /out/scan -o /out/fleet-again >/dev/null 2>&1 || mrc=$?
 [ "$mrc" -eq 2 ] || { echo "FAIL: merging a merged fleet CBOM exited $mrc, expected 2"; exit 1; }
 echo "merge checks passed"
+
+step "ssh runner: scan this container over loopback SSH as root and as unprivileged user (0016)"
+sh /src/tests/distro/ssh-loopback.sh
+SSHCFG=/tmp/e2e-ssh/ssh_config
+SSHSCAN="-m keys,configs --key-paths /srv/e2e,/etc/e2e-tls --no-probe"
+before=$(ls -d /tmp/pqcinv.* 2>/dev/null | wc -l)
+src=0
+# shellcheck disable=SC2086
+pqc-inventory ssh -F "$SSHCFG" --python "$PY" -o /out/ssh -j 2 --merge --lang en \
+  root@e2e-root pqcscan@e2e-user -- $SSHSCAN || src=$?
+[ "$src" -eq 1 ] || { echo "FAIL: ssh runner exited $src, expected 1 (all hosts collected, P1 key)"; exit 1; }
+after=$(ls -d /tmp/pqcinv.* 2>/dev/null | wc -l)
+[ "$after" -eq "$before" ] || { echo "FAIL: ssh runner left a temporary directory on the target"; ls -d /tmp/pqcinv.*; exit 1; }
+"$PY" - <<'PYEOF' || exit 1
+import json, os
+run = json.load(open("/out/ssh/ssh-run.json"))
+st = {h["label"]: h["status"] for h in run["hosts"]}
+assert st == {"e2e-root": "p1", "e2e-user": "p1"}, run["hosts"]
+for lb in ("e2e-root", "e2e-user"):
+    for n in ("cbom.cdx.json", "report.md", "summary.json", "commands.log"):
+        assert os.path.isfile(os.path.join("/out/ssh", lb, n)), (lb, n)
+user = open("/out/ssh/e2e-user/report.md", encoding="utf-8").read()
+assert "Not started as root" in user, "unprivileged ssh scan lacks the non-root note"
+assert "Not started as root" not in open("/out/ssh/e2e-root/report.md", encoding="utf-8").read()
+fl = json.load(open("/out/ssh/_fleet/summary.json"))["fleet"]
+assert fl["hosts"] == 2 and fl["by_priority"]["P1"] >= 1, fl
+print("ssh runner ok: %d hosts collected and merged" % fl["hosts"])
+PYEOF
+# second run: both hosts are skipped (resume), the unreachable one fails -> exit 3, results kept
+src=0
+# shellcheck disable=SC2086
+pqc-inventory ssh -F "$SSHCFG" --python "$PY" -o /out/ssh --merge \
+  root@e2e-root pqcscan@e2e-user root@e2e-down -- $SSHSCAN >/out/ssh-resume.txt 2>&1 || src=$?
+[ "$src" -eq 3 ] || { echo "FAIL: resume run with an unreachable host exited $src, expected 3"; cat /out/ssh-resume.txt; exit 1; }
+"$PY" - <<'PYEOF' || exit 1
+import json
+st = {h["label"]: h["status"] for h in json.load(open("/out/ssh/ssh-run.json"))["hosts"]}
+assert st == {"e2e-root": "skipped", "e2e-user": "skipped", "e2e-down": "failed"}, st
+print("ssh runner resume ok")
+PYEOF
+printf 'e2e-root\n-oProxyCommand=touch /tmp/e2e-pwned\n' > /tmp/e2e-ssh/hosts
+src=0; pqc-inventory ssh -F "$SSHCFG" -o /out/ssh-bad --hosts /tmp/e2e-ssh/hosts 2>/dev/null || src=$?
+[ ! -e /tmp/e2e-pwned ] && [ ! -e /out/ssh-bad ] || { echo "FAIL: injected ssh option was executed"; exit 1; }
+[ "$src" -eq 2 ] || { echo "FAIL: option injection as destination exited $src, expected 2"; exit 1; }
+kill "$(cat /tmp/e2e-ssh/sshd.pid)" 2>/dev/null || true
+echo "ssh runner checks passed"

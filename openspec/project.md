@@ -21,7 +21,9 @@ explainable result they are allowed to run on production systems.
    and redacted hints.
 3. **Deterministic and offline.** No AI or remote service at runtime. The only network traffic is
    the optional handshake against services listening on the scanned host itself (`--no-probe`
-   disables it). The same host state yields the same classification.
+   disables it). The same host state yields the same classification. The `ssh` subcommand (0016) is
+   an explicit orchestration step, like `install.sh`: it runs this unchanged scan on hosts the operator
+   names, with the operator's own SSH client, and never contacts anything else.
 4. **Zero hard runtime dependencies.** Python 3.8+ standard library. Every external tool is
    optional; a missing tool lowers coverage, is recorded as a note, and never aborts the scan.
 5. **Valid, explainable output.** The CBOM validates against the official CycloneDX 1.6 schema.
