@@ -13,4 +13,4 @@
 ## 3. Docs and roadmap
 
 - [x] 3.1 README: SARIF section names the CWE mapping
-- [ ] 3.2 Update the ROADMAP.md row of 0015 (status + evidence)
+- [x] 3.2 Update the ROADMAP.md row of 0015 (status + evidence)
