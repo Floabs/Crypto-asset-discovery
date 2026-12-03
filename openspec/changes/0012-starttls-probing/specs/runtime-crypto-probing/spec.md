@@ -1,3 +1,23 @@
+## MODIFIED Requirements
+
+### Requirement: Probe listening services on loopback only
+For each listening TCP port the scanner SHALL attempt handshakes against the host itself only: first STARTTLS when the port is a STARTTLS candidate, otherwise (or when the candidate does not speak the protocol) an SSH and then a TLS handshake. It SHALL record offered and negotiated key exchange, host key or signature, suite and certificate.
+
+#### Scenario: TLS service
+- GIVEN nginx serves TLS on 0.0.0.0:8443
+- WHEN the runtime module runs
+- THEN a TLS service entry for port 8443 records the negotiated group and the certificate is inventoried
+
+#### Scenario: Address bound but not local
+- GIVEN a listener bound with IP_FREEBIND to 192.0.2.77:2525, an address not assigned to the host
+- WHEN the runtime module runs
+- THEN no connection is opened to 192.0.2.77 and a note lists the skipped port
+
+#### Scenario: STARTTLS port first
+- GIVEN Postfix listening on port 25
+- WHEN the runtime module runs
+- THEN the STARTTLS probe runs and no SSH handshake is attempted on port 25
+
 ## ADDED Requirements
 
 ### Requirement: STARTTLS services on loopback
@@ -22,12 +42,22 @@ A port SHALL be a STARTTLS candidate when it is well known for one of the protoc
 - THEN no SSLRequest is sent to it and it is not reported as PostgreSQL
 
 ### Requirement: Service without STARTTLS
-When a recognised service does not offer the TLS upgrade, the scanner SHALL record a protocol finding that states that connections and credentials are unencrypted.
+When a recognised service completes its capability exchange without offering the TLS upgrade, the scanner SHALL record a protocol finding that states that connections and credentials are unencrypted.
 
 #### Scenario: LDAP without TLS
 - GIVEN slapd on 0.0.0.0:389 answering the StartTLS extended request with protocolError
 - WHEN the runtime module runs
 - THEN an LDAP service entry for port 389 states that no STARTTLS is offered
+
+#### Scenario: STARTTLS offered but handshake fails
+- GIVEN a service that offers STARTTLS but whose TLS handshake fails with openssl and with the Python fallback
+- WHEN the runtime module runs
+- THEN its entry states that STARTTLS was offered and the TLS handshake failed
+
+#### Scenario: Busy server
+- GIVEN an IMAP server greeting with "* BYE" or an SMTP server answering EHLO with 421
+- WHEN the runtime module runs
+- THEN no "no STARTTLS" entry is recorded for it
 
 ### Requirement: Plaintext login before STARTTLS
 When an SMTP, IMAP or POP3 service offers a password login (AUTH PLAIN/LOGIN, IMAP without LOGINDISABLED, POP3 USER or SASL PLAIN/LOGIN) before the upgrade, the scanner SHALL flag it on the service entry.

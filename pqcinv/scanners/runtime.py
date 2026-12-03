@@ -144,7 +144,7 @@ def probe_tls(ctx, svc, host, starttls=None):
     if info is None:
         return None
     # Zertifikat des Dienstes holen und als Zertifikat inventarisieren
-    pem = ctx.run(base + ["-showcerts"], inp="", timeout=8, record=False)
+    pem = ctx.run(base + ["-showcerts"], inp="", timeout=8)
     _inventory_cert(ctx, pem, host, port)
     # PQ-Hybrid-Unterstuetzung pruefen, sofern das lokale OpenSSL ML-KEM kann
     pq = None
@@ -183,8 +183,11 @@ def _tls_asset(ctx, name, svc, info, pq, **extra):
         a["flags"].append("akzeptiert X25519MLKEM768 (PQ-Hybrid), wenn vom Client angeboten")
         a["kex_status"] = "hybrid"
     elif a and pq is None:
-        a["flags"].append("PQ-Hybrid-Unterstuetzung nicht pruefbar (lokales OpenSSL < 3.5)" if ctx.have("openssl")
-                          else "PQ-Hybrid-Unterstuetzung nicht pruefbar (openssl nicht installiert)")
+        if extra.get("handshake") == "python-ssl":
+            a["flags"].append("PQ-Hybrid-Unterstuetzung nicht pruefbar (openssl nicht installiert)" if not ctx.have("openssl")
+                              else "PQ-Hybrid-Unterstuetzung nicht pruefbar (Handshake per Python-ssl)")
+        else:
+            a["flags"].append("PQ-Hybrid-Unterstuetzung nicht pruefbar (lokales OpenSSL < 3.5)")
     return a
 
 
@@ -195,6 +198,7 @@ def probe_starttls(ctx, svc, host, label):
     for proto in st.candidates(port, svc["process"]):
         ctx.cmdlog.write("$ python: STARTTLS-Vorpruefung %s %s:%d (Begruessung, Faehigkeiten, kein Login)\n"
                          % (proto, host, port))
+        ctx.cmdlog.flush()
         try:
             with st.connect(host, port, st.TIMEOUT if port in st.PORT_PROTO else st.HINT_TIMEOUT) as sock:
                 r, log = st.negotiate(sock, proto)
@@ -211,12 +215,14 @@ def probe_starttls(ctx, svc, host, label):
                             authentication=[], ciphers=[], macs=[], suites=[], kex_status="", status="unknown",
                             flags=["bietet kein STARTTLS an: Verbindungen und Anmeldedaten unverschluesselt"],
                             exposed=svc["public"], algorithms=[], unencrypted=True,
-                            extra=dict(extra, port=port, source="Live-Handshake"))
+                            extra=dict(extra, port=port, source="Live-Handshake", unencrypted=True))
             return True
         t = probe_tls(ctx, svc, host if ":" not in host else "[%s]" % host, starttls=proto) \
             if ctx.have("openssl") else None
         if t is None:
             t = _python_starttls(ctx, st, host, port, proto)
+            if t is not None:
+                extra["handshake"] = "python-ssl"
         if t is None:
             ctx.inv.add("protocol", name, protocol="tls", path=None, service=svc["process"] or proto, kex=[],
                         authentication=[], ciphers=[], macs=[], suites=[], kex_status="", status="unknown",
@@ -233,6 +239,7 @@ def probe_starttls(ctx, svc, host, label):
 def _python_starttls(ctx, st, host, port, proto):
     """Handshake with Python's ssl module when openssl is missing or lacks ``-starttls`` for the protocol."""
     ctx.cmdlog.write("$ python: STARTTLS %s %s:%d + TLS-Handshake (ssl-Modul)\n" % (proto, host, port))
+    ctx.cmdlog.flush()
     try:
         with st.connect(host, port) as sock:
             r, _ = st.negotiate(sock, proto, upgrade=True)
@@ -262,10 +269,17 @@ def scan_runtime(ctx):
     if not ctx.probe_network:
         ctx.note("Handshake-Pruefung lauschender Dienste deaktiviert (--no-probe)")
         return
+    skipped = []
     for svc in svcs[:80]:
         host = "127.0.0.1" if svc["addr"] in ("0.0.0.0", "*", "127.0.0.1") or ":" not in svc["addr"] else "::1"
         if svc["addr"] not in ("0.0.0.0", "*", "::", "127.0.0.1", "::1"):
             host = svc["addr"]
+            from .starttls import is_local_address
+            if not is_local_address(host.strip("[]").split("%")[0]):
+                # bound with IP_FREEBIND / ip_nonlocal_bind (e.g. an HA virtual IP held by another node):
+                # a connection would leave this host (invariant 3)
+                skipped.append("%s:%d" % (svc["addr"], svc["port"]))
+                continue
         if ":" in host:
             host = "[%s]" % host if not host.startswith("[") else host
         label = "%s:%d (%s)" % (svc["addr"], svc["port"], svc["process"] or "?")
@@ -284,3 +298,6 @@ def scan_runtime(ctx):
         t = probe_tls(ctx, svc, host)
         if t:
             _tls_asset(ctx, "TLS-Dienst " + label, svc, *t)
+    if skipped:
+        ctx.note("Nicht gepruefte Dienste: Adresse gehoert nicht zu diesem Host (nicht-lokal gebunden, z. B. "
+                 "virtuelle HA-IP) - kein Handshake, damit kein fremder Host kontaktiert wird: " + ", ".join(skipped))

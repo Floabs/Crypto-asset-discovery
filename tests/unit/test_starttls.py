@@ -116,8 +116,22 @@ def test_imap_starttls_with_logindisabled():
 def test_imap_plain_login_allowed_and_preauth():
     r, _, _ = run_pair(imap_server("STARTTLS AUTH=PLAIN"), "imap")
     assert r["starttls"] and r["plain_auth"] is True
-    r, _, _ = run_pair(imap_server("", greet="* PREAUTH logged in"), "imap")
-    assert r["recognized"] and not r["starttls"]
+
+@pytest.mark.parametrize("greet", ["* PREAUTH logged in", "* BYE Too many connections"])
+def test_imap_bye_and_preauth_are_not_guessed_as_plaintext(greet):
+    r, _, _ = run_pair(imap_server("", greet=greet), "imap")
+    assert not r["recognized"]
+
+
+def test_smtp_busy_421_is_not_guessed_as_plaintext():
+    def srv(s, seen):
+        rl = _lines(s)
+        s.sendall(b"220 mail ESMTP\r\n")
+        seen.append(rl())
+        s.sendall(b"421 4.7.0 too busy\r\n")
+        seen.append(rl())
+    r, _, seen = run_pair(srv, "smtp")
+    assert not r["recognized"] and seen[-1] == "QUIT"
 
 
 # ------------------------------------------------------------------------------------------------------ POP3
@@ -281,7 +295,8 @@ def cert(tmp_path_factory):
 class FakeSmtp:
     """SMTP server on 127.0.0.1 that offers STARTTLS (or not) and completes a real TLS handshake."""
 
-    def __init__(self, cert, starttls=True):
+    def __init__(self, cert, starttls=True, auth=False):
+        self.auth = auth
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.load_cert_chain(*cert)
         self.starttls = starttls
@@ -313,7 +328,8 @@ class FakeSmtp:
                     c.sendall(b"221 bye\r\n")
                     return
                 if ln.startswith((b"EHLO", b"HELO")):
-                    c.sendall(b"250-fake\r\n" + (b"250-STARTTLS\r\n" if self.starttls else b"") + b"250 8BITMIME\r\n")
+                    c.sendall(b"250-fake\r\n" + (b"250-STARTTLS\r\n" if self.starttls else b"") +
+                              (b"250-AUTH PLAIN LOGIN\r\n" if self.auth else b"") + b"250 8BITMIME\r\n")
                 elif ln == b"STARTTLS" and self.starttls:
                     c.sendall(b"220 go ahead\r\n")
                     with self.ctx.wrap_socket(c, server_side=True) as t:
@@ -377,6 +393,28 @@ def test_starttls_smtp_python_fallback_without_openssl(ctx, smtp, monkeypatch):
     assert [x for x in ctx.inv.assets if x["kind"] == "certificate"]
 
 
+@pytest.mark.parametrize("auth", [True, False])
+def test_plaintext_login_before_starttls_is_flagged_on_the_entry(ctx, cert, monkeypatch, auth):
+    srv = FakeSmtp(cert, auth=auth)
+    monkeypatch.setitem(st.PORT_PROTO, srv.port, "smtp")
+    try:
+        assert runtime.probe_starttls(ctx, svc(srv.port), "127.0.0.1", "a")
+    finally:
+        srv.close()
+    a = one(ctx, "SMTP-Dienst a")
+    assert ("Klartext-Anmeldung schon vor STARTTLS angeboten" in a["flags"]) is auth
+    assert a["extra"]["plaintext_login_before_tls"] is auth
+
+
+@need("openssl")
+def test_python_fallback_when_s_client_fails(ctx, smtp, monkeypatch):
+    monkeypatch.setattr(runtime, "probe_tls", lambda *a, **k: None)
+    assert runtime.probe_starttls(ctx, svc(smtp.port), "127.0.0.1", "b")
+    a = one(ctx, "SMTP-Dienst b")
+    assert a["extra"]["handshake"] == "python-ssl" and a["extra"]["version"].startswith("TLSv1.")
+    assert "PQ-Hybrid-Unterstuetzung nicht pruefbar (Handshake per Python-ssl)" in a["flags"]
+
+
 def test_starttls_handshake_failure_is_recorded(ctx, monkeypatch, cert):
     srv = FakeSmtp(cert)
     monkeypatch.setitem(st.PORT_PROTO, srv.port, "smtp")
@@ -399,7 +437,7 @@ def test_plaintext_service_priority_and_outputs(ctx, cert, monkeypatch, public, 
         srv.close()
     prioritize(ctx)
     a = one(ctx, "SMTP-Dienst z")
-    assert a["unencrypted"] and a["priority"] == prio and a["priority_reason"] == why
+    assert a["unencrypted"] and a["extra"]["unencrypted"] and a["priority"] == prio and a["priority_reason"] == why
     assert a["flags"] == ["bietet kein STARTTLS an: Verbindungen und Anmeldedaten unverschluesselt"]
     assert why in sarif.RULE_BY_REASON and sarif.RULE_BY_REASON[why][1] == prio
     json.dumps(build_cbom(ctx), default=sorted)
@@ -460,3 +498,59 @@ def test_no_probe_opens_no_connection(ctx, monkeypatch):
     monkeypatch.setattr(st, "connect", boom)
     runtime.scan_runtime(ctx)
     assert "Handshake-Pruefung lauschender Dienste deaktiviert (--no-probe)" in ctx.notes
+
+
+def test_trickling_server_hits_the_deadline(monkeypatch):
+    import time
+    monkeypatch.setattr(st, "DEADLINE", 1.0)
+
+    def srv(s, seen):
+        for _ in range(40):                       # one byte every 0.1 s, never a newline: 4 s if unbounded
+            s.sendall(b"2")
+            time.sleep(0.1)
+    t0 = time.monotonic()
+    r, log, _ = run_pair(srv, "smtp")
+    assert not r["recognized"] and log[-1].startswith("!:") and time.monotonic() - t0 < 6
+
+
+def test_is_local_address():
+    assert st.is_local_address("127.0.0.1")
+    assert not st.is_local_address("192.0.2.77")          # TEST-NET-1, never assigned here
+
+
+def test_foreign_bound_address_is_never_probed(ctx, monkeypatch):
+    ctx.probe_network = True
+    calls = []
+    monkeypatch.setattr(runtime, "scan_processes", lambda c: None)
+    foreign = dict(svc(2525, True, "postgres"), addr="192.0.2.77")
+    monkeypatch.setattr(runtime, "listening", lambda c: [foreign])
+    for name in ("probe_starttls", "probe_ssh", "probe_tls"):
+        monkeypatch.setattr(runtime, name, lambda *a, **k: calls.append(a))
+    runtime.scan_runtime(ctx)
+    assert calls == [] and any("192.0.2.77:2525" in n for n in ctx.notes)
+
+
+def test_printable_escapes_control_characters():
+    assert st.printable("220 ok\x1b[31mred\x9b") == "220 ok\\x1b[31mred\\x9b"
+
+
+def test_python_handshake_deadline(monkeypatch):
+    import time
+    a, b = socket.socketpair()
+
+    def srv():
+        try:
+            b.recv(4096)                             # ClientHello, then trickle garbage slowly
+            for _ in range(30):
+                b.sendall(b"\x16")
+                time.sleep(0.1)
+        except OSError:
+            pass
+    t = threading.Thread(target=srv, daemon=True)
+    t.start()
+    t0 = time.monotonic()
+    with pytest.raises((ValueError, ssl.SSLError, OSError)):
+        st.python_handshake(a, deadline=1.0)
+    assert time.monotonic() - t0 < 2.5
+    a.close()
+    b.close()

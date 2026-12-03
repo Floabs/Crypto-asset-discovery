@@ -257,6 +257,10 @@ EN = {
     "Klartext-Anmeldung schon vor STARTTLS angeboten": "plaintext login offered before STARTTLS",
     "PQ-Hybrid-Unterstuetzung nicht pruefbar (openssl nicht installiert)":
         "PQ hybrid support not testable (openssl not installed)",
+    "PQ-Hybrid-Unterstuetzung nicht pruefbar (Handshake per Python-ssl)":
+        "PQ hybrid support not testable (handshake via Python ssl)",
+    "Nicht gepruefte Dienste: Adresse gehoert nicht zu diesem Host (nicht-lokal gebunden, z. B. virtuelle HA-IP) - kein Handshake, damit kein fremder Host kontaktiert wird: %s":
+        "Services not probed: address does not belong to this host (non-local bind, e.g. an HA virtual IP) - no handshake, so that no other host is contacted: %s",
     "Dienst ohne Verschluesselung an erreichbarer Adresse (kein STARTTLS)":
         "unencrypted service on a reachable address (no STARTTLS)",
     "Dienst ohne Verschluesselung, nur lokal erreichbar (kein STARTTLS)":

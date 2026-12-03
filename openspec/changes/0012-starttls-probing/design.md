@@ -19,7 +19,8 @@ services. Cost: two connections per service. Reversible: the negotiation is a pu
 (verification off: inventory, not trust). It yields version, suite and certificate; the negotiated group is not
 exposed by `ssl` before Python 3.15 (used when present), so the key exchange stays empty and the finding says
 the PQ-hybrid test was not possible ("openssl nicht installiert"). Also used when `s_client` fails, e.g.
-OpenSSL 1.1.0 without `-starttls postgres`.
+OpenSSL 1.1.0 without `-starttls postgres`; the entry then carries `handshake=python-ssl` and the flag says the
+test was not possible because the handshake ran via Python ssl.
 
 ### D3 - Which ports
 Well-known port first, then the listening process name. Implicit-TLS ports are excluded (they are direct TLS).
@@ -33,8 +34,10 @@ SMTP) is not that protocol and receives nothing. PostgreSQL's answer is one byte
 no further byte follows, so an `SSH-2.0` banner is never mistaken for "SSL supported".
 
 ### D5 - Bounded reads
-At most 64 reply lines and 64 KiB per connection, 5 s per socket operation; any protocol error means
-"not recognised", never an exception out of the scanner.
+At most 64 reply lines, a 64 KiB line buffer, 5 s per socket operation and a 15 s deadline for the whole
+plaintext exchange (a server trickling single bytes cannot stall the scan); any protocol error means
+"not recognised", never an exception out of the scanner. Busy answers (IMAP `* BYE`, SMTP 421) are "not
+recognised" too, so a temporarily overloaded server is never reported as "no TLS".
 
 ### D6 - Unencrypted service as its own priority reason
 0009 marked config-level "TLS off" with status `broken`, which reuses the reason "klassisch gebrochenes
@@ -48,6 +51,14 @@ Each reason has a stable SARIF rule id.
 `ECDH`; the parser now keeps the curve (`prime256v1` -> EC-P256) and maps `DH, 2048 bits` to `DH-2048`.
 Found in the real-service smoke test (PostgreSQL 16 default `ssl_ecdh_curve`).
 
+### D8 - Only addresses of this host
+A listener can bind an address that is not assigned to the host without privilege (`IP_FREEBIND`,
+`net.ipv4.ip_nonlocal_bind=1` on keepalived/haproxy nodes); `ss` lists it, but a connection to it leaves the
+host. Before any probe (STARTTLS, SSH, TLS) a specifically bound address must pass a plain `bind((addr, 0))`
+check; otherwise the port is skipped and listed in a note. This also closes the pre-existing gap of the SSH/TLS
+probes. The Python fallback lowers its minimum to the oldest TLS the local library supports, so weak TLS is
+reported instead of "handshake failed"; its handshake runs non-blocking under the same 15 s deadline.
+
 ## External tools
 
 | Tool | Use | Missing |
@@ -58,4 +69,8 @@ Found in the real-service smoke test (PostgreSQL 16 default `ssl_ecdh_curve`).
 
 - A server that rate-limits or bans after a short unauthenticated connection (e.g. fail2ban on SMTP) sees one
   `EHLO`+`QUIT` per scan from 127.0.0.1; loopback is normally ignored by such tools.
-- Pre-TLS banners can contain the host name; they go to `raw/`, like the existing `s_client` output.
+- Pre-TLS banners can contain the host name; they go to `raw/` with control characters escaped, like the
+  existing `s_client` output.
+- Impersonation: any local user can listen on a free well-known port (2525, 5432 if free, 3306) or name a process
+  `postgres` and steer that port's finding, e.g. a fake "no TLS" P1. The scanner reports what answers on the
+  port, which is the same trust level as the existing direct TLS probe; the process name and PID are in `raw/`.

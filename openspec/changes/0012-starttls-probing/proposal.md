@@ -36,13 +36,13 @@ scope).
 ## Capabilities
 
 ### Modified Capabilities
-- `runtime-crypto-probing`: STARTTLS probing, Python handshake fallback, plaintext-service finding.
-- `quantum-risk-classification`: priority of unencrypted services.
+- `runtime-crypto-probing`: STARTTLS probing first on candidate ports, Python handshake fallback, plaintext-service finding.
+- `quantum-risk-classification`: P1/P4 priority of unencrypted services (SARIF rules follow the existing rule-per-reason requirement).
 
 ## Impact
 
 - Code: `pqcinv/scanners/starttls.py` (new), `pqcinv/scanners/runtime.py`, `pqcinv/output.py`,
-  `pqcinv/sarif.py`, `pqcinv/i18n.py`; tests `tests/unit/test_starttls.py`.
+  `pqcinv/sarif.py`, `pqcinv/i18n.py`; tests `tests/unit/test_starttls.py`; distro E2E: `tests/distro/fake_starttls.py` (fake STARTTLS SMTP + plaintext POP3 on loopback during the root scan) with assertions in `check_scan.py`.
 - Distributions: all. Only Python sockets and the already optional `openssl` binary are used; the protocol
   hints are port numbers and upstream process names that are the same on every family.
 - Invariants:
@@ -54,7 +54,7 @@ scope).
   probe); `--no-probe` still opens no connection (unit test). Each command and Python probe is in
   `commands.log`.
   (4) `openssl` stays optional: Python `ssl` fallback; no new dependency.
-  (5) output stays valid: existing asset kind `protocol` with additional `extra` properties; CBOM validated.
+  (5) output stays valid: existing asset kind `protocol` with additional `extra` properties (`starttls`, `server`, `plaintext_login_before_tls`, `unencrypted`, `handshake`); CBOM validated.
   (6) distribution-neutral: no distribution-specific code path.
 
 ## Out of scope

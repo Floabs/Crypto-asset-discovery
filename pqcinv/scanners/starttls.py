@@ -8,14 +8,18 @@ Two steps per candidate service, both against the scanned host itself only:
 
 1. ``negotiate``: a short plaintext exchange in Python (stdlib sockets) that proves the protocol and reads whether
    the server offers the upgrade. Nothing is sent but greetings, capability queries and the upgrade request; no
-   login, no credentials. Its transcript (server lines only, truncated) goes to raw/runtime/starttls_<port>.txt.
+   login, no credentials. Its transcript (client commands and server lines, each cut at 200 characters) goes to
+   raw/runtime/starttls_<proto>_<port>_plain.txt.
 2. the TLS handshake itself: ``openssl s_client -starttls <proto>`` (same parsing, certificate and ML-KEM test as a
    direct TLS service), or, when openssl is missing or too old for the protocol, Python's ``ssl`` module after
    ``negotiate(..., upgrade=True)`` (version, suite and certificate; the group is then unknown).
 """
+import re
+import select
 import socket
 import ssl
 import struct
+import time
 
 # well-known ports, then the listening process name (ss) as a hint; the plaintext exchange decides
 PORT_PROTO = {25: "smtp", 587: "smtp", 2525: "smtp", 143: "imap", 110: "pop3", 389: "ldap", 5432: "postgres",
@@ -32,6 +36,7 @@ TIMEOUT = 5.0          # per socket operation on a well-known port
 HINT_TIMEOUT = 2.0     # port chosen only from the process name: a silent server is probably another protocol
 QUIET = 0.3            # client-first protocols: a server that talks first is something else (e.g. SSH)
 MAX_LINES = 64         # bound every multi-line reply
+DEADLINE = 15.0        # whole plaintext exchange: a server trickling bytes cannot stall the scan
 LDAP_STARTTLS_OID = b"1.3.6.1.4.1.1466.20037"
 PG_SSLREQUEST = struct.pack("!ii", 8, 80877103)
 MYSQL_CLIENT_SSL = 0x0800
@@ -53,10 +58,16 @@ def candidates(port, process):
 class _Conn:
     """Line/byte reader over a socket with a hard bound on what is read."""
 
-    def __init__(self, sock):
+    def __init__(self, sock, deadline=None):
         self.sock, self.buf, self.log = sock, b"", []
+        self.deadline = time.monotonic() + (DEADLINE if deadline is None else deadline)
+        self.timeout = sock.gettimeout()
 
     def _fill(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise ValueError("deadline exceeded")
+        self.sock.settimeout(min(left, self.timeout) if self.timeout else left)
         d = self.sock.recv(4096)
         if not d:
             raise EOFError("connection closed")
@@ -69,7 +80,7 @@ class _Conn:
             self._fill()
         ln, self.buf = self.buf.split(b"\n", 1)
         s = ln.rstrip(b"\r").decode("latin-1")
-        self.log.append("S: " + s[:200])
+        self.log.append("S: " + printable(s[:200]))
         return s
 
     def exact(self, n):
@@ -129,7 +140,9 @@ def _smtp(c, upgrade):
     c.send(b"EHLO pqc-inventory.localhost\r\n")
     ehlo = _smtp_reply(c)
     if not ehlo[0].startswith("250"):
-        return _result("smtp", True, server=greet[0][4:].strip())
+        # 421 (busy) or a server without ESMTP: whether STARTTLS exists is unknown, so do not report "no TLS"
+        c.bye(b"QUIT\r\n")
+        return _result("smtp")
     ext = [x[4:].strip().upper() for x in ehlo[1:]]
     auth = [x for x in ext if x.startswith("AUTH ") or x.startswith("AUTH=")]
     r = _result("smtp", True, "STARTTLS" in ext, greet[0][4:].strip(),
@@ -155,8 +168,9 @@ def _imap_tagged(c, tag):
 def _imap(c, upgrade):
     greet = c.line()
     if not greet.startswith("* OK"):
-        # "* PREAUTH" (already authenticated, STARTTLS impossible) and "* BYE" are IMAP without an upgrade path
-        return _result("imap", greet.startswith(("* PREAUTH", "* BYE")), server=greet[2:].strip())
+        # "* BYE" (overloaded, shutting down) and "* PREAUTH" (pre-authenticated tunnel) say nothing about what a
+        # normal client gets: not recognised, so no "unencrypted service" finding is guessed from them
+        return _result("imap")
     c.send(b"a1 CAPABILITY\r\n")
     caps = set()
     for ln in _imap_tagged(c, "a1"):
@@ -316,12 +330,54 @@ def connect(host, port, timeout=TIMEOUT):
     return s
 
 
-def python_handshake(sock):
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def printable(s):
+    """Server-controlled text for raw transcripts: control characters escaped (no terminal escapes via cat)."""
+    return _CTRL.sub(lambda m: "\\x%02x" % ord(m.group(0)), s)
+
+
+def is_local_address(addr):
+    """True when ``addr`` is assigned to this host. A listener can bind a foreign address without privilege
+    (IP_FREEBIND, net.ipv4.ip_nonlocal_bind); connecting to it would leave the host (invariant 3)."""
+    fam = socket.AF_INET6 if ":" in addr else socket.AF_INET
+    try:
+        with socket.socket(fam, socket.SOCK_STREAM) as s:
+            s.bind((addr, 0))
+        return True
+    except OSError:
+        return False
+
+
+def _handshake(t, deadline):
+    """Non-blocking TLS handshake bounded by an absolute deadline (a trickling server cannot stall it)."""
+    t.setblocking(False)
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ValueError("TLS handshake deadline exceeded")
+        try:
+            t.do_handshake()
+            return
+        except ssl.SSLWantReadError:
+            select.select([t], [], [], left)
+        except ssl.SSLWantWriteError:
+            select.select([], [t], [], left)
+
+
+def python_handshake(sock, deadline=None):
     """TLS handshake with Python's ssl module on an upgraded socket: version, suite, certificate (PEM)."""
     tctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tctx.check_hostname = False
     tctx.verify_mode = ssl.CERT_NONE          # inventory, not trust: self-signed certificates are reported too
-    with tctx.wrap_socket(sock, server_hostname="localhost") as t:
+    try:                                      # also report old/weak TLS instead of failing on it
+        tctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        tctx.set_ciphers("ALL:@SECLEVEL=0")
+    except (ValueError, ssl.SSLError, AttributeError):
+        pass
+    with tctx.wrap_socket(sock, server_hostname="localhost", do_handshake_on_connect=False) as t:
+        _handshake(t, time.monotonic() + (DEADLINE if deadline is None else deadline))
         der = t.getpeercert(binary_form=True)
         group = getattr(t, "group", None)
         return {"version": t.version() or "", "suite": (t.cipher() or ("",))[0],
