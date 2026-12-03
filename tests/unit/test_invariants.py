@@ -40,7 +40,8 @@ def imported_modules(source):
 
 
 def non_stdlib_imports(paths, allowed=("pqcinv",)):
-    std = stdlib_modules() | set(allowed)
+    # "compression" is standard library since Python 3.14 (PEP 784); ociimage imports it guarded (0013)
+    std = stdlib_modules() | set(allowed) | {"compression"}
     bad = []
     for path in paths:
         with open(path, encoding="utf-8") as f:
