@@ -140,7 +140,7 @@ def test_postgresql_unknown_version_does_not_guess_kex(ctx, tmp_path):
 def test_pg_hba_parser_handles_separate_netmask():
     rows = services.parse_pg_hba("# c\nlocal all all peer\nhost all all 192.168.0.0 255.255.0.0 md5\n"
                                  "hostssl db u 10.0.0.0/8 cert clientcert=verify-full\n")
-    assert rows == [("local", "peer"), ("host", "md5"), ("hostssl", "cert")]
+    assert rows == [("local", "peer", ""), ("host", "md5", "192.168.0.0"), ("hostssl", "cert", "10.0.0.0/8")]
 
 
 # ---------------------------------------------------------------------- MySQL/MariaDB
@@ -571,3 +571,99 @@ def test_bind_and_resolved_anchors_are_p4(ctx, tmp_path):
     prioritize(ctx)
     for name in ("DNSSEC-Validierung (BIND)", "DNSSEC-Validierung (systemd-resolved)"):
         assert one(ctx, name)["priority"] == 4
+
+
+# ------------------------------------------------- correctness review regressions (0009)
+def test_encryption_identity_first_with_comment_and_flow_resources():
+    txt = ('resources:\n  - resources: ["secrets", "configmaps"]\n    providers:\n'
+           '      - identity: {} # REMOVE after rotation\n      - aescbc:\n          keys:\n'
+           '            - name: k1\n              secret: %s\n' % AES_KEY)
+    (res, provs), = services.parse_encryption_config(txt)
+    assert res == ["secrets", "configmaps"] and provs[0][0] == "identity"
+
+
+@pytest.mark.parametrize("ver,pwenc,expect_md5", [("", "", True), ("9.6", "", True), ("16", "", False),
+                                                  ("16", "md5", True)])
+def test_pg_md5_method_depends_on_scram_support(ctx, tmp_path, ver, pwenc, expect_md5):
+    if ver:
+        w(tmp_path, "var/lib/pgsql/data/PG_VERSION", ver)
+    w(tmp_path, "var/lib/pgsql/data/postgresql.conf",
+      "ssl = on\n" + ("password_encryption = %s\n" % pwenc if pwenc else ""))
+    w(tmp_path, "var/lib/pgsql/data/pg_hba.conf", "hostssl all all 0.0.0.0/0 md5\n")
+    services.scan_postgresql(ctx, str(tmp_path), live=False)
+    auth = assets(ctx, prefix="PostgreSQL")[-1]
+    assert ("MD5" in auth["algorithms"]) == expect_md5
+
+
+@pytest.mark.parametrize("line,status", [("host all all 0.0.0.0/0 trust", "broken"),
+                                         ("host all all 127.0.0.1/32 trust", "safe"),
+                                         ("host all all 0.0.0.0/0 ldap ldapserver=x", "broken"),
+                                         ("hostssl all all 0.0.0.0/0 pam", "legacy")])
+def test_pg_network_methods(ctx, tmp_path, line, status):
+    w(tmp_path, "var/lib/postgresql/data/PG_VERSION", "16")
+    w(tmp_path, "var/lib/postgresql/data/postgresql.conf", "ssl = on\n")
+    w(tmp_path, "var/lib/postgresql/data/pg_hba.conf", line + "\n")
+    services.scan_postgresql(ctx, str(tmp_path), live=False)
+    assert one(ctx, "PostgreSQL 16 Authentisierung")["status"] == status
+
+
+def test_pg12_default_min_tls_and_invalid_hybrid_curve(ctx, tmp_path):
+    w(tmp_path, "var/lib/pgsql/12/data/PG_VERSION", "12")
+    w(tmp_path, "var/lib/pgsql/12/data/postgresql.conf", "ssl = on\nssl_ecdh_curve = 'X25519MLKEM768'\n")
+    services.scan_postgresql(ctx, str(tmp_path), live=False)
+    tls = one(ctx, "PostgreSQL 12 TLS")
+    assert tls["kex_status"] != "hybrid" and any("ungueltig" in f for f in tls["flags"])
+    assert any("TLS 1.0/1.1" in f for f in tls["flags"])
+
+
+def test_mysql_last_ssl_option_wins_and_client_server_section(ctx, tmp_path):
+    w(tmp_path, "etc/my.cnf", "[mysqld]\nskip-ssl\n[client-server]\nssl = ON\ntls_kex = X25519MLKEM768\n")
+    services.scan_mysql(ctx, str(tmp_path), live=False)
+    tls = one(ctx, "MySQL TLS")
+    assert tls["status"] != "broken" and tls["kex_status"] == "hybrid"
+
+
+def test_mariadb_without_cert_is_flagged(ctx, tmp_path):
+    w(tmp_path, "etc/mysql/my.cnf", "!includedir /etc/mysql/mariadb.conf.d/\n")
+    w(tmp_path, "etc/mysql/mariadb.conf.d/50-server.cnf", "[mysqld]\nbind-address = 0.0.0.0\n")
+    services.scan_mysql(ctx, str(tmp_path), live=False)
+    assert any("kein ssl_cert" in f for f in one(ctx, "MariaDB TLS")["flags"])
+
+
+def test_bind_numeric_policy_quoted_slashes_and_tsig_keyfile(ctx, tmp_path):
+    w(tmp_path, "etc/named.conf", 'dnssec-policy "num" { keys { ksk lifetime unlimited algorithm 8 2048; '
+                                  'zsk lifetime P90D algorithm 8 1024; }; };\n'
+                                  'trust-anchors { . initial-key 257 3 8 "AwE//AAB"; }; // comment\n'
+                                  'options { dnssec-validation yes; };\n'
+                                  'dnssec-policy "insecure";\n')
+    w(tmp_path, "var/named/Kxfr.+165+00001.key", "xfr. IN KEY 512 3 165 abc=\n")
+    services.scan_bind(ctx, str(tmp_path))
+    pol = one(ctx, "DNSSEC-Richtlinie num")
+    assert "RSASHA256" in pol["algorithms"] and pol["status"] == "broken"     # RSA-1024 ZSK
+    assert "konfiguriert" in one(ctx, "DNSSEC-Validierung (BIND)")["details"]
+    assert not assets(ctx, prefix="DNSSEC-Schluessel xfr")
+    assert not assets(ctx, prefix="DNSSEC-Richtlinie insecure")
+
+
+def test_resolved_empty_reset(ctx, tmp_path):
+    w(tmp_path, "etc/systemd/resolved.conf", "[Resolve]\nDNSSEC=\nDNSOverTLS=yes\n")
+    services.scan_resolved(ctx, str(tmp_path))
+    assert "DNSOverTLS" not in one(ctx, "DNSSEC-Validierung")["details"]
+
+
+def test_yaml_flow_list_keeps_quoted_commas_and_strips_comments():
+    assert services._yaml_list('kube-apiserver-arg: ["tls-cipher-suites=A,B", "x=1"]\n',
+                               "kube-apiserver-arg") == ["tls-cipher-suites=A,B", "x=1"]
+    assert services._yaml_list("k:\n  - tls-min-version=VersionTLS10 # old\n", "k") == ["tls-min-version=VersionTLS10"]
+
+
+@pytest.mark.parametrize("spec,old", [("<=TLSv1.1", ["SSLv3", "TLSv1", "TLSv1.1"]), (">=TLSv1.1", ["TLSv1.1"])])
+def test_postfix_bounds(spec, old):
+    assert configs.postfix_old_protocols(spec) == old
+
+
+def test_postfix_opportunistic_protocols_checked(ctx, tmp_path):
+    w(tmp_path, "etc/postfix/main.cf", "smtpd_tls_security_level = may\nsmtpd_tls_cert_file = /x.pem\n"
+                                       "smtpd_tls_mandatory_protocols = >=TLSv1.2\nsmtpd_tls_protocols = >=TLSv1\n")
+    configs.scan_postfix(ctx, str(tmp_path), live=False)
+    assert any("smtpd_tls_protocols" in f for f in one(ctx, "Postfix")["flags"])

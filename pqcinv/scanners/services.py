@@ -234,7 +234,7 @@ def _major(v):
 
 
 def parse_pg_hba(text):
-    """Liefert [(typ, methode)] aus pg_hba.conf."""
+    """Liefert [(typ, methode, adresse)] aus pg_hba.conf (adresse "" bei local)."""
     out = []
     for line in text.splitlines():
         f = line.split("#", 1)[0].split()
@@ -242,12 +242,12 @@ def parse_pg_hba(text):
             continue
         t = f[0].lower()
         if t == "local" and len(f) >= 4:
-            out.append((t, f[3].lower()))
+            out.append((t, f[3].lower(), ""))
         elif t.startswith("host") and len(f) >= 5:
             i = 4
             if "/" not in f[3] and re.match(r"^\d+\.\d+\.\d+\.\d+$", f[4]) and len(f) >= 6:
                 i = 5          # Adresse + separate Netzmaske
-            out.append((t, f[i].lower()))
+            out.append((t, f[i].lower(), f[3].lower()))
     return out
 
 
@@ -273,7 +273,12 @@ def scan_postgresql(ctx, root="/", live=None):
         flags, extra = [], {"postgresql_version": ver, "listen_addresses": listen,
                             "ssl": "on" if ssl_on else "off"}
         groups_raw = conf.get("ssl_groups") or conf.get("ssl_ecdh_curve")
-        if groups_raw:
+        if groups_raw and major and major < 18 and len(_split(groups_raw)) == 1 and \
+                classify(groups_raw.strip()) and classify(groups_raw.strip())["status"] in ("hybrid", "safe"):
+            kex = []
+            flags.append("ssl_ecdh_curve=%s ungueltig: PostgreSQL < 18 akzeptiert nur eine klassische Kurve "
+                         "(TLS startet so nicht)" % groups_raw.strip())
+        elif groups_raw:
             kex = _split(groups_raw)
         elif major >= 18:
             kex, extra["kex_source"] = ["X25519", "prime256v1"], "Standard ssl_groups (PostgreSQL >= 18)"
@@ -285,8 +290,12 @@ def scan_postgresql(ctx, root="/", live=None):
         if major and major < 18 and not groups_raw:
             flags.append("PostgreSQL < 18 akzeptiert nur eine Kurve (ssl_ecdh_curve): kein PQ-Hybrid "
                          "moeglich, Upgrade auf >= 18 mit ssl_groups einplanen")
-        minver = conf.get("ssl_min_protocol_version", "TLSv1.2" if major >= 12 or not major else "")
+        # Standard: ab 13 TLSv1.2, in 12 TLSv1; vor 12 gibt es keine Einstellung (alle Versionen erlaubt)
+        minver = conf.get("ssl_min_protocol_version",
+                          "TLSv1.2" if major >= 13 or not major else "TLSv1" if major == 12 else "")
         flags += _tls_flags(minver)
+        if major and major < 12 and ssl_on:
+            flags.append("PostgreSQL < 12: keine TLS-Mindestversion einstellbar (TLS 1.0/1.1 moeglich)")
         extra["ssl_min_protocol_version"] = minver
         for k in ("ssl_cert_file", "ssl_key_file", "ssl_ca_file"):
             if conf.get(k):
@@ -321,10 +330,12 @@ def scan_postgresql(ctx, root="/", live=None):
         elif hba_txt is not None:
             ctx.note("PostgreSQL: hba_file %s hat keinen pg_hba-Namen - nicht nach raw/ kopiert" % _host(root, hba_path))
         if hba_txt is not None:
-            for t, m in parse_pg_hba(hba_txt):
+            for t, m, addr in parse_pg_hba(hba_txt):
                 methods["%s/%s" % (t, m)] = methods.get("%s/%s" % (t, m), 0) + 1
+                loop = t == "local" or addr in ("127.0.0.1/32", "::1/128", "localhost", "samehost")
                 if m == "md5":
-                    if pwenc.lower() == "md5":
+                    # SCRAM gibt es erst ab PostgreSQL 10; nur bei bekanntem SCRAM-Speicherformat nicht MD5
+                    if pwenc.lower() != "scram-sha-256" or not major or major < 10:
                         algs.append("MD5")
                     else:
                         algs.append("SCRAM-SHA-256")
@@ -332,16 +343,18 @@ def scan_postgresql(ctx, root="/", live=None):
                                       "auf scram-sha-256 umstellen")
                 elif m == "scram-sha-256":
                     algs.append("SCRAM-SHA-256")
-                elif m == "password":
-                    if t in ("hostssl", "local"):     # host erlaubt auch Verbindungen ohne TLS
-                        aflags.append("Methode password (%s): Klartextpasswort, nur durch %s geschuetzt"
-                                      % (t, "Unix-Socket" if t == "local" else "TLS"))
-                        status = status or "legacy"
+                elif m in ("password", "ldap", "pam", "radius", "bsd"):
+                    # Klartextpasswort an den Server; host erlaubt auch Verbindungen ohne TLS
+                    if t in ("hostssl", "local") or loop:
+                        aflags.append("Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt"
+                                      % (m, t, "TLS" if t == "hostssl" else "lokale Verbindung"))
+                        status = worst([status, "legacy"]) if status else "legacy"
                     else:
                         status = "broken"
-                        aflags.append("Methode password ueber %s: Klartextpasswort, Verbindung ohne TLS moeglich" % t)
-                elif m == "trust" and t != "local":
-                    aflags.append("Methode trust fuer Netzwerkverbindungen: keine Authentisierung")
+                        aflags.append("Methode %s ueber %s: Klartextpasswort, Verbindung ohne TLS moeglich" % (m, t))
+                elif m == "trust" and not loop:
+                    status = "broken"
+                    aflags.append("Methode trust fuer Netzwerkverbindungen (%s): keine Authentisierung" % addr)
         if pwenc:
             algs.insert(0, {"md5": "MD5", "scram-sha-256": "SCRAM-SHA-256"}.get(pwenc.lower(), pwenc))
         if algs or methods:
@@ -364,7 +377,7 @@ def scan_postgresql(ctx, root="/", live=None):
 # --------------------------------------------------------------------- MySQL / MariaDB
 MY_TOP = ("etc/my.cnf", "etc/mysql/my.cnf")
 MY_DIRS = ("etc/my.cnf.d", "etc/mysql/conf.d", "etc/mysql/mariadb.conf.d", "etc/mysql/mysql.conf.d")
-SERVER_SECTIONS = re.compile(r"^(mysqld|server|mariadb|mariadbd|mysqld-[\d.]+|mariadb-[\d.]+|"
+SERVER_SECTIONS = re.compile(r"^(mysqld|server|client-server|mariadb|mariadbd|mysqld-[\d.]+|mariadb-[\d.]+|"
                              r"mariadbd-[\d.]+|galera|mysqld_multi)$")
 
 
@@ -406,6 +419,8 @@ def parse_my_cnf(path, root, state=None, depth=0):
         if k.startswith("loose_"):
             k = k[6:]
         v = re.split(r"\s+#", v.strip(), maxsplit=1)[0].strip().strip("'\"") if _ else "1"
+        if k in ("skip_ssl", "disable_ssl"):          # letzte Angabe gewinnt: als ssl=0 fuehren
+            k, v = "ssl", "0" if v.lower() not in ("0", "off", "false") else "1"
         conf[k] = v
     return state
 
@@ -433,8 +448,8 @@ def scan_mysql(ctx, root="/", live=None):
         return              # nur Client-Konfiguration
     flavor = "MariaDB" if mariadb else "MySQL"
     main = _host(root, files[0][0]) if files else "/etc/my.cnf"
-    disabled = conf.get("ssl", "1").lower() in ("0", "off", "false") or "skip_ssl" in conf or \
-        conf.get("have_ssl", "").lower() == "disabled"
+    disabled = conf.get("ssl", "1").lower() in ("0", "off", "false") or \
+        conf.get("have_ssl", "").lower() == "disabled" or ("tls_version" in conf and not conf["tls_version"].strip())
     bind = [x.strip() for x in conf.get("bind_address", "*").split(",") if x.strip()]
     nonlocal_ = any(x not in LOOPBACK for x in bind)
     running = _running({"mysqld", "mariadbd"}, live)
@@ -449,6 +464,9 @@ def scan_mysql(ctx, root="/", live=None):
     tv = _split(conf.get("tls_version", ""))
     if any(TLS_OLD.match(v) for v in tv):
         flags.append("tls_version erlaubt TLS 1.0/1.1: %s" % ", ".join(tv))
+    if mariadb and not disabled and not conf.get("ssl_cert"):
+        flags.append("kein ssl_cert konfiguriert: MariaDB < 11.4 bietet dann kein TLS an (ab 11.4 automatisches "
+                     "Zertifikat) - Version und have_ssl pruefen")
     if conf.get("force_pqc", "").lower() in ("1", "on", "true"):
         flags.append("force_pqc aktiv: nur PQC-Gruppen erlaubt")
     if conf.get("require_secure_transport", "").lower() not in ("1", "on", "true") and not disabled:
@@ -529,6 +547,32 @@ def _alg_list(num, pub=None):
     return algs
 
 
+def strip_named_comments(text):
+    """// # /* */ Kommentare ausserhalb von Anfuehrungszeichen entfernen (Base64 kann // enthalten)."""
+    out, i, n, q = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if q:
+            out.append(c)
+            if c == '"':
+                q = False
+            i += 1
+        elif c == '"':
+            q = True
+            out.append(c)
+            i += 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif c == "#" or text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def parse_named_conf(path, root, acc=None, depth=0):
     """named.conf inkl. include "...";  -> [(pfad, text)]"""
     acc = [] if acc is None else acc
@@ -536,7 +580,7 @@ def parse_named_conf(path, root, acc=None, depth=0):
     if txt is None or depth > 10 or any(os.path.realpath(p) == os.path.realpath(path) for p, _ in acc):
         return acc
     acc.append((path, txt))
-    clean = re.sub(r"(?m)(//|#).*$", "", re.sub(r"/\*.*?\*/", "", txt, flags=re.S))
+    clean = strip_named_comments(txt)
     for inc in re.findall(r'(?m)^\s*include\s+"([^"]+)"\s*;', clean):
         target = inc if inc.startswith("/") else os.path.join(os.path.dirname(_host(root, path)), inc)
         parse_named_conf(_j(root, target), root, acc, depth + 1)
@@ -569,7 +613,7 @@ def scan_bind(ctx, root="/"):
     text = ""
     for p, t in files:
         _save(ctx, "bind", root, p, t)
-        text += "\n" + re.sub(r"(?m)(//|#).*$", "", re.sub(r"/\*.*?\*/", "", t, flags=re.S))
+        text += "\n" + strip_named_comments(t)
     main = _host(root, files[0][0]) if files else ""
     if files:
         # Signier-Richtlinien
@@ -593,13 +637,14 @@ def scan_bind(ctx, root="/"):
         for name in sorted(set(policies) | set(used)):
             keys = policies.get(name)
             if keys is None:
-                if name == "none":
+                if name in ("none", "insecure"):
                     continue
                 keys = []
             algs = []
             for _, alg, size in keys:
-                algs.append(alg.upper())
-                if size and alg.lower().startswith("rsa"):
+                name_ = dnssec_alg(alg) if alg.isdigit() else alg.upper()
+                algs.append(name_)
+                if size and name_.startswith("RSA"):
                     algs.append("RSA-%s" % size)
             _cfg(ctx, "DNSSEC-Richtlinie %s (BIND)" % name, path=main, protocol="dnssec", service="BIND",
                  details="Schluessel: %s; Zonen: %s" % (
@@ -634,6 +679,8 @@ def scan_bind(ctx, root="/"):
                 continue
             seen.add(os.path.realpath(kf))
             zone, num, tag = m.group(1).rstrip(".") or ".", int(m.group(2)), m.group(3)
+            if num not in DNSSEC_ALGS and num >= 100:      # TSIG-Schluessel (157, 161-165), kein DNSSEC
+                continue
             body = _read(kf) or ""
             km = re.search(r"\bDNSKEY\s+(\d+)\s+3\s+(\d+)\s+([A-Za-z0-9+/=\s()]+)", body)
             flags_ = int(km.group(1)) if km else 0
@@ -722,7 +769,7 @@ def scan_resolved(ctx, root="/"):
     files = _glob(root, "etc/systemd/resolved.conf", "etc/systemd/resolved.conf.d/*.conf")
     val = ""
     for f in files:
-        for m in re.findall(r"(?m)^\s*DNSSEC\s*=\s*(\S+)", _read(f) or ""):
+        for m in re.findall(r"(?m)^[ \t]*DNSSEC[ \t]*=[ \t]*(\S*)", _read(f) or ""):
             val = m
     if not files:
         return
@@ -775,10 +822,10 @@ def _yaml_list(text, key):
     """Werte einer einfachen YAML-Liste  key: [a, b]  oder  key:\\n - a"""
     m = re.search(r"(?m)^\s*%s:\s*\[([^\]]*)\]" % re.escape(key), text)
     if m:
-        return [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()]
+        return [a or b or c.strip() for a, b, c in re.findall(r'"([^"]*)"|\'([^\']*)\'|([^,\s][^,]*)', m.group(1))]
     m = re.search(r"(?m)^\s*%s:\s*\n((?:[ \t]*-[ \t]*.+(?:\n|$))+)" % re.escape(key), text)
     if m:
-        return [x.strip().strip("'\"") for x in re.findall(r"(?m)^\s*-\s*(.+)$", m.group(1))]
+        return [re.sub(r"\s+#.*$", "", x).strip().strip("'\"") for x in re.findall(r"(?m)^\s*-\s*(.+)$", m.group(1))]
     return []
 
 
@@ -821,10 +868,13 @@ def parse_encryption_config(text):
                                   kl, body.get("apiVersion", "")))
             out.append((r.get("resources") or [], provs))
         return out
-    blocks = re.split(r"(?m)^\s*-\s*resources:\s*$", text)[1:]
+    text = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in text.splitlines())
+    blocks = re.split(r"(?m)^\s*-\s*resources:", text)[1:]
     for b in blocks:
         res_part, _, prov_part = b.partition("providers:")
-        resources = re.findall(r"(?m)^\s*-\s*['\"]?([\w.*-]+)['\"]?\s*$", res_part)
+        flow = re.match(r"\s*\[([^\]]*)\]", res_part)
+        resources = re.findall(r"[\w.*-]+", flow.group(1)) if flow else \
+            re.findall(r"(?m)^\s*-\s*['\"]?([\w.*-]+)['\"]?\s*$", res_part)
         provs = []
         chunks = re.split(r"(?m)^\s*-\s*(%s):\s*(?:\{\})?\s*$" % "|".join(PROVIDERS), prov_part)
         for i in range(1, len(chunks), 2):
@@ -844,7 +894,10 @@ def _encryption_findings(ctx, root, cfg_path, owner, source):
     if txt is None:
         ctx.note("Kubernetes: EncryptionConfiguration %s nicht lesbar (Root noetig?)" % host)
         return
-    for resources, provs in parse_encryption_config(txt):   # Datei enthaelt Schluessel: nie nach raw/
+    parsed = parse_encryption_config(txt)
+    if not any(provs for _, provs in parsed):
+        ctx.note("Kubernetes: EncryptionConfiguration %s nicht auswertbar (Format unbekannt)" % host)
+    for resources, provs in parsed:   # Datei enthaelt Schluessel: nie nach raw/
         if not provs:
             continue
         t, name, kl, api = provs[0]
@@ -883,6 +936,9 @@ def _k8s_tls(ctx, name, path, service, version, godebug, suites, minver, extra, 
         extra["kex_source"] = "abgeleitet aus Kubernetes %s (Go-Standard ohne CurvePreferences)" % version
         flags.append("Schluesselaustausch aus Kubernetes-Version abgeleitet (Go-Standard) - per Live-Handshake "
                      "bestaetigen")
+        if re.match(r"v?1\.32\.", version or ""):
+            flags.append("Kubernetes 1.32: spaete Patch-Releases ggf. mit Go 1.24 gebaut (X25519MLKEM768 statt "
+                         "Kyber-Draft) - beides PQ-Hybrid")
     else:
         flags.append("Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s" % live_hint)
     if godebug:

@@ -71,5 +71,10 @@ Manifests and kubelet/k3s configs are parsed line-wise for the few keys needed (
 
 ## Risks
 
+- Tree mode (`root != "/"`, used by unit tests and later by 0008): absolute symlinks inside the tree (Debian
+  `/etc/mysql/my.cnf -> /etc/alternatives/my.cnf`) and absolute include paths are resolved against the
+  scanning host, not re-rooted. The CLI has no `--root` yet, so live scans are unaffected; 0008 must re-root
+  symlink targets before it exposes tree scans.
+
 - Config dialects vary (quoting, includes). Parsers accept the documented syntax and ignore what they do not
   understand; each scanner runs inside the existing per-subscan exception guard.

@@ -215,8 +215,11 @@ def postfix_old_protocols(spec):
     if not spec:
         return []
     m = re.search(r">=\s*(SSLv3|TLSv1(?:\.\d)?)", spec)
-    if m:
-        return [p for p in OLD_TLS if OLD_TLS.index(p) >= OLD_TLS.index(m.group(1))] if m.group(1) in OLD_TLS else []
+    hi = re.search(r"<=\s*(SSLv3|TLSv1(?:\.\d)?)", spec)
+    if m or hi:
+        lo_i = OLD_TLS.index(m.group(1)) if m and m.group(1) in OLD_TLS else (len(OLD_TLS) if m else 0)
+        hi_i = OLD_TLS.index(hi.group(1)) if hi and hi.group(1) in OLD_TLS else len(OLD_TLS) - 1
+        return [p for i, p in enumerate(OLD_TLS) if lo_i <= i <= hi_i]
     toks = [t for t in re.split(r"[\s,:]+", spec) if t]
     incl = [t for t in toks if not t.startswith("!")]
     excl = {t[1:] for t in toks if t.startswith("!")}
@@ -274,9 +277,10 @@ def scan_postfix(ctx, root="/", live=None):
     flags = []
     if level in ("", "none") and not v.get("smtpd_tls_cert_file") and not v.get("smtpd_tls_chain_files"):
         flags.append("smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)" % (level or "leer"))
-    old = postfix_old_protocols(v.get("smtpd_tls_mandatory_protocols", ""))
-    if old:
-        flags.append("veraltete Protokolle nicht ausgeschlossen (smtpd_tls_mandatory_protocols): %s" % ", ".join(old))
+    for key in ("smtpd_tls_mandatory_protocols", "smtpd_tls_protocols"):
+        old = postfix_old_protocols(v.get(key, ""))
+        if old:
+            flags.append("veraltete Protokolle nicht ausgeschlossen (%s): %s" % (key, ", ".join(old)))
     if not kex:
         flags.append("tls_eecdh_auto_curves nicht ermittelt: OpenSSL-/Postfix-Standard")
     a = _proto(ctx, "Postfix SMTP-TLS", protocol="tls", path="/etc/postfix/main.cf", service="Postfix",
