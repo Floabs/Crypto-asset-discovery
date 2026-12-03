@@ -23,4 +23,4 @@
 
 ## 5. Roadmap
 
-- [ ] 5.1 Update the ROADMAP.md row of 0007 (status + evidence)
+- [x] 5.1 Update the ROADMAP.md row of 0007 (status + evidence)
