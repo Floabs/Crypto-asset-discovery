@@ -105,6 +105,19 @@ def classify(raw):
     s = str(raw).strip().lower().replace("_", "-")
     s = re.sub(r"@openssh\.com|@libssh\.org", "", s)
 
+    # ------------------------------------- Datenbank-Passwortverfahren / Sonderbezeichner
+    if re.search(r"scram-?sha-?256", s):
+        return _r("SCRAM-SHA-256", "kdf", "safe", 1, "", cnsa2=False, family="SCRAM")
+    if re.search(r"scram-?sha-?1(?!\d)", s):
+        return _r("SCRAM-SHA-1", "kdf", "legacy", 0, "SCRAM-SHA-256", family="SCRAM")
+    if re.search(r"mysql-?native-?password", s):
+        return _r("MySQL-native-password (SHA-1)", "kdf", "broken", 0,
+                  REC_NOW + "; caching_sha2_password (MySQL) bzw. ed25519/parsec (MariaDB)", family="SHA1")
+    if re.search(r"caching-?sha2-?password|(?<![a-z])sha256-?password", s):
+        return _r("caching_sha2_password", "kdf", "safe", 1, "", cnsa2=False, family="SHA2")
+    if re.search(r"(?<![a-z])secretbox", s):
+        return _r("XSalsa20-Poly1305", "ae", "safe", 5, "", cnsa2=False, family="Salsa20", bits=256)
+
     # ---------------------------------------------------------------- PQC / Hybrid
     hyb = [
         (r"x25519-?mlkem-?768|mlkem768-?x25519", "X25519+ML-KEM-768"),

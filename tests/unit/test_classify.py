@@ -46,6 +46,26 @@ CASES = [
     ("yescrypt", "yescrypt", "safe"),
     ("md5crypt", "md5crypt", "broken"),
     ("Keccak", "SHA3/Keccak", "safe"),
+    # 0009: database password auth, DNSSEC mnemonics, Kubernetes secretbox
+    ("scram-sha-256", "SCRAM-SHA-256", "safe"),
+    ("SCRAM-SHA-1", "SCRAM-SHA-1", "legacy"),
+    ("mysql_native_password", "MySQL-native-password (SHA-1)", "broken"),
+    ("caching_sha2_password", "caching_sha2_password", "safe"),
+    ("sha256_password", "caching_sha2_password", "safe"),
+    ("secretbox", "XSalsa20-Poly1305", "safe"),
+    ("RSASHA1", "RSA (SHA-1/MD5)", "broken"),
+    ("RSASHA1-NSEC3-SHA1", "RSA (SHA-1/MD5)", "broken"),
+    ("RSAMD5", "RSA (SHA-1/MD5)", "broken"),
+    ("RSASHA256", "RSA", "vulnerable"),
+    ("DSA-NSEC3-SHA1", "DSA", "broken"),
+    ("ECDSAP256SHA256", "ECDSA-P256", "vulnerable"),
+    ("ECDSAP384SHA384", "ECDSA-P384", "vulnerable"),
+    ("ED25519", "Ed25519", "vulnerable"),
+    ("ED448", "Ed448", "vulnerable"),
+    ("X25519Kyber768Draft00", "X25519+Kyber768 (Draft)", "hybrid"),
+    ("aes256-cts-hmac-sha1-96", "AES-256", "safe"),
+    ("arcfour-hmac", "RC4", "broken"),
+    ("des3-cbc-sha1", "3DES", "broken"),
 ]
 
 
