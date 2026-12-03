@@ -31,11 +31,14 @@ tried longest-first so the most specific one wins.
 
 ### D3: Coverage is enforced by tests, not at runtime
 `tests/unit/test_i18n.py` collects, by AST, every string literal that flows into a user-facing field (`ctx.note`,
-`ctx.log`, `flags`, `purpose`, `role`, `detail`, `protection`, `PATH_HINTS`, secret rule names, priority reasons
-marked with `N_()` in output.py, `t()` calls in output.py/cli.py) plus every recommendation/advisory the classifier
-returns for a corpus of algorithm names, and asserts each has an English translation. A parallel change that adds a
-German text without a translation fails CI with a message naming the text. The runtime stays silent (fallback =
-German) so a missing entry never breaks a scan.
+`ctx.log`, `flags`, `purpose`, `role`, `detail`, `details`, `protection`, `service`, `rule`, asset names,
+`PATH_HINTS`, `CRYPTO_LIBS`, secret rule names, the `hint()`/`redact()` helpers, priority reasons in output.py,
+`t()` calls in output.py/cli.py) plus every recommendation/advisory the classifier returns for a corpus of ~130
+algorithm names, and asserts each is either translated in `EN` or listed in `NEUTRAL` (product, standard and
+algorithm names that are the same in English - an explicit ledger, so "forgotten" and "nothing to translate" are
+distinguishable). A parallel change that adds a German text without a translation fails CI with a message naming the
+text and file; the fix is one dict entry. A reverse check reports catalogue entries no code produces any more. The
+runtime stays silent (fallback = German) so a missing entry never breaks a scan.
 
 ### D4: Machine-readable outputs are language-neutral
 cbom.cdx.json and summary.json do not depend on `--lang` (test: equal after removing serialNumber, timestamp,
@@ -58,5 +61,8 @@ that the line count and the number of table columns per line match - so 0007 can
 
 - [Parallel changes add German texts] -> D3 test names the missing msgid; the fix is one dict entry.
 - [Free text from external tools (exception messages, tool versions)] -> passes through untranslated by design.
-- [Message ids are long German sentences] -> acceptable for ~200 entries; tests guard typos (a msgid that matches
-  no literal in the code is reported as stale).
+- [Message ids are long German sentences] -> acceptable for ~300 entries; tests guard typos (a msgid that matches
+  no literal in the code is reported as stale - this already caught a source spelling `Quanten-angreifer`).
+- [Real scans contain texts the fixture misses] -> a full scan of a Debian-family host with `--lang en` was
+  grepped for German words; the two misses it found (home-directory attribution, linked library names) became
+  collector rules and fixture rows.

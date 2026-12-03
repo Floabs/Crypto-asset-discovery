@@ -7,7 +7,7 @@
 
 ## 2. Output
 
-- [ ] 2.1 `output.py`: report.md and findings.csv rendered through the translator; priority reasons marked `N_()`; CBOM and summary.json unchanged - unit tests (structure parity de/en, no German in en report, de report unchanged)
+- [ ] 2.1 `output.py`: report.md and findings.csv rendered through the translator; CBOM and summary.json unchanged - unit tests (structure parity de/en, no German in en report, de report unchanged)
 - [ ] 2.2 `core.py`: `Context.lang`, console log and notes translated - unit tests
 - [ ] 2.3 `cli.py`: `--lang {de,en}` (default de), help and final console summary localised - CLI e2e tests (`--lang en` outputs, CBOM/summary language-neutral, `--lang fr` rejected, `--lang en --help`)
 
