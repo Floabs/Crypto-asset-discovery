@@ -89,6 +89,12 @@ stays untouched.
 - Output files are written with `errors="replace"` (cbom, report.md/.html, findings.sarif/.csv, summary.json,
   commands.log, raw/): a non-UTF-8 file name (surrogate-escaped) used to abort the whole scan in the CBOM dump
   (pre-existing).
+- Secret findings are named after their rule, which is fixed text: `output.asset_name` now translates them too
+  (the English HTML/CSV showed "Passwort-Zuweisung").
+- HTML: print stylesheet (A4 landscape, no horizontal clipping, every column printed), a printed note when the table
+  is filtered, status sorts by severity, sort affordance before the first click, `color-scheme`.
+- Console warns when findings.sarif exceeds GitHub's 25,000 results per run; README names GitHub's limits and that it
+  displays only results with a file.
 - SARIF message texts escape `\`, `[` and `]` (SARIF 3.11.5) so a certificate CN cannot form an embedded link.
 
 ## Risks / Trade-offs

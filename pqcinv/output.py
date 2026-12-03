@@ -378,7 +378,7 @@ def prio_label(p, t=None):
     return (t or Translator()).text(PRIO_DE.get(p, ""))
 
 
-GENERATED_NAMES = ("protocol", "config")   # asset names the scanners compose; others are host identifiers
+GENERATED_NAMES = ("protocol", "config", "secret")   # names the scanners compose (secret: rule name); others are host identifiers
 
 
 def asset_name(a, t):

@@ -138,6 +138,10 @@ Texte folgen `--lang`, IDs und Fingerprints nicht. Hochladen in GitHub Code Scan
 
 oder per `gh api repos/OWNER/REPO/code-scanning/sarifs -f commit_sha=… -f ref=refs/heads/main -f sarif="$(gzip -c
 findings.sarif | base64 -w0)"`. Andere Werkzeuge (DefectDojo, SonarQube, VS Code SARIF Viewer) lesen die Datei direkt.
+Grenzen von GitHub Code Scanning: höchstens 25.000 Ergebnisse je Lauf (die Konsole warnt darüber) und 10 MB
+gzip-komprimiert; GitHub zeigt nur Ergebnisse mit Datei an, Fundstellen ohne Datei (Live-Handshakes, System-Policy)
+stehen als `logicalLocations` in der Datei und vollständig in `report.html`. GitHub berechnet eigene Fingerprints aus
+dem Dateiinhalt; `pqcInventoryFinding/v1` dient anderen Werkzeugen und `pqc-inventory diff`-artigen Vergleichen.
 
 ## Scans vergleichen
 

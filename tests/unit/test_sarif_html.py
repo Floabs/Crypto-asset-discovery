@@ -363,6 +363,7 @@ def test_english_html_has_no_german_ui_text():
     leftovers = sorted({m.group(0) for m in GERMAN.finditer(visible)})
     assert not leftovers, leftovers
     assert '<html lang="en">' in doc and "All findings" in doc and "Migration priorities" in doc
+    assert "Passwort-Zuweisung" not in doc and "password assignment" in doc.lower()     # secret rule names
 
 
 # ------------------------------------------------------------------------------------------------ CLI

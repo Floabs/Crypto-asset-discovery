@@ -624,6 +624,10 @@ UI = {
         "Classification, priority and recommendation per algorithm are in report.md (sections 2 and 3) and in the "
         "CBOM.",
     "Dateisystem des gescannten Hosts %s": "File system of the scanned host %s",
+    "  Hinweis: findings.sarif enthaelt %d Ergebnisse; GitHub Code Scanning nimmt hoechstens %d je Lauf an (z. B. mit "
+    "--skip binaries oder ohne Test-/Beispielmaterial filtern).":
+        "  Note: findings.sarif has %d results; GitHub code scanning accepts at most %d per run (filter, e.g. with "
+        "--skip binaries or without test/sample material).",
 
     # ------------------------------------------------------------------ report.html (html_report.py)
     "Krypto-Inventar (CBOM) – %s": "Crypto inventory (CBOM) – %s",

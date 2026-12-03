@@ -32,8 +32,10 @@ migration programme, so its findings have to flow into the tools that track reme
 ## Impact
 
 - Code: new `pqcinv/sarif.py` and `pqcinv/html_report.py`; `pqcinv/cli.py` writes both files; `pqcinv/i18n.py`
-  gains the new UI texts. `output.py`, `core.py`, the scanners and the classifier are not edited (keeps 0006
-  cbom-diff and 0008 container-image-scan, which run in parallel, conflict-free apart from a few lines in cli.py).
+  gains the new UI texts. Small hardening from the review gates (design D10): `output.py` flattens line-break
+  characters in report cells and notes and translates secret rule names in human output; `cli.py`, `output.py` and
+  `core.py` write files with `errors="replace"` so a non-UTF-8 file name no longer aborts the scan. Scanners and the
+  classifier are not edited (0008 runs in parallel).
 - Tests: `tests/unit/test_sarif_html.py` (schema validation, rule coverage of every priority reason, fingerprints,
   language neutrality, escaping, no external resources, structure parity de/en, CLI end-to-end);
   `tests/unit/test_i18n.py` scans the two new modules for own texts; `tests/distro/check_scan.py` checks both files

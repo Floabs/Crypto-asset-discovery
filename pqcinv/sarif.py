@@ -19,6 +19,7 @@ INFO_URI = "https://github.com/Floabs/Crypto-asset-discovery"
 HELP_URI = INFO_URI + "/blob/main/openspec/specs/quantum-risk-classification/spec.md"
 FINGERPRINT = "pqcInventoryFinding/v1"
 BASE_ID = "HOSTROOT"
+SARIF_RESULT_LIMIT = 25000      # GitHub code scanning rejects a run with more results
 
 LEVEL = {1: "error", 2: "error", 3: "warning", 4: "note"}
 SEVERITY = {1: "9.5", 2: "7.5", 3: "5.0", 4: "2.0"}       # GitHub: >=9 critical, >=7 high, >=4 medium, else low

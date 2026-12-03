@@ -19,7 +19,7 @@ from .sarif import _clean
 from .output import PRIO_DE, _st, asset_name, one_line, translator
 
 CSS = """
-:root{--bg:#fff;--fg:#1b1f24;--muted:#57606a;--line:#d0d7de;--head:#f6f8fa;--code:#eff1f3;--link:#0969da;
+:root{color-scheme:light dark;--bg:#fff;--fg:#1b1f24;--muted:#57606a;--line:#d0d7de;--head:#f6f8fa;--code:#eff1f3;--link:#0969da;
 --p1:#b42318;--p2:#c4320a;--p3:#a15c07;--p4:#475467;--ok:#067647}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9198a1;--line:#30363d;--head:#161b22;
 --code:#1f2630;--link:#4493f8;--p1:#ff7b72;--p2:#ffa657;--p3:#e3b341;--p4:#9198a1;--ok:#56d364}}
@@ -39,7 +39,7 @@ table{border-collapse:collapse;font-size:13px;min-width:40%}
 th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
 th{background:var(--head)}
 #findings-table{width:100%}
-#findings-table td:nth-child(4){min-width:12em}
+#findings-table td:nth-child(4){min-width:10em;max-width:22em}
 #findings-table td:nth-child(5){min-width:22em}
 #findings-table td:nth-child(7){min-width:14em}
 nav ol{columns:2;margin:8px 0 0;padding-left:20px}
@@ -55,12 +55,17 @@ nav ol{columns:2;margin:8px 0 0;padding-left:20px}
 .controls input,.controls select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);
 border-radius:4px;padding:3px 6px}
 th button{all:unset;cursor:pointer}
+th:not([aria-sort]) button::after{content:" \\2195";opacity:.45}
 th button:focus-visible{outline:2px solid var(--link)}
 th[aria-sort=ascending] button::after{content:" \\25B2"}
 th[aria-sort=descending] button::after{content:" \\25BC"}
 .muted,footer{color:var(--muted)}
 footer{margin:32px auto;font-size:12px}
-@media print{.controls,nav{display:none}body{font-size:11px}}
+.print-note{display:none}
+@page{size:A4 landscape;margin:10mm}
+@media print{.controls,nav,th button::after{display:none}body{font-size:9px}.table-wrap{overflow:visible}
+table{width:100%;table-layout:fixed}th,td{overflow-wrap:anywhere;padding:2px 4px}
+#findings-table td{min-width:0;max-width:none}.print-note:not([hidden]){display:block;font-weight:600}}
 """
 
 JS = """
@@ -74,6 +79,7 @@ JS = """
   var text = document.getElementById("f-text");
   var count = document.getElementById("f-count");
   var template = count.getAttribute("data-template");
+  var note = document.getElementById("f-print");
   controls.hidden = false;
   function apply() {
     var p = prio.value, q = text.value.toLowerCase(), shown = 0;
@@ -83,6 +89,9 @@ JS = """
       if (ok) { shown += 1; }
     });
     count.textContent = template.replace("%s", shown).replace("%s", rows.length);
+    note.hidden = shown === rows.length;
+    note.textContent = count.textContent + (p ? " | " + prio.options[prio.selectedIndex].text : "") +
+      (q ? " | \u201c" + text.value + "\u201d" : "");
   }
   prio.addEventListener("change", apply);
   text.addEventListener("input", apply);
@@ -192,6 +201,9 @@ def _cards(ctx, t):
         % (p, counts.get(p, 0), esc(t.text(PRIO_DE[p]))) for p in (1, 2, 3, 4, 0))
 
 
+STATUS_ORDER = {"broken": 1, "vulnerable": 2, "legacy": 3, "unknown": 4, "hybrid": 5, "safe": 6}
+
+
 def _findings(ctx, t, sec_id):
     cols = [t("Prioritaet"), "Status", t("Art"), t("Name"), t("Pfad"), t("Algorithmen"), t("Begruendung"),
             t("Hinweise")]
@@ -200,9 +212,10 @@ def _findings(ctx, t, sec_id):
     for a in assets:
         p = a.get("priority") or 0
         path = a.get("path") or ""
-        rows.append('<tr data-prio="%d"><td data-sort="%d"><span class="badge p%d">%s</span></td><td>%s</td>'
+        rows.append('<tr data-prio="%d"><td data-sort="%d"><span class="badge p%d">%s</span></td><td data-sort="%d">%s</td>'
                     '<td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                        p, p or 9, p, esc(t.text(PRIO_DE.get(p, ""))), esc(_st(a.get("status"), t)), esc(a["kind"]),
+                        p, p or 9, p, esc(t.text(PRIO_DE.get(p, ""))), STATUS_ORDER.get(a.get("status"), 9),
+                        esc(_st(a.get("status"), t)), esc(a["kind"]),
                         esc(asset_name(a, t)), "<code>%s</code>" % esc(path) if path else "",
                         esc(", ".join(a.get("algorithms", []))), esc(t.text(a.get("priority_reason", ""))),
                         esc(t.join(a.get("flags", [])))))
@@ -214,7 +227,8 @@ def _findings(ctx, t, sec_id):
         '<div class="controls" id="findings-controls" hidden>'
         '<label>%s <select id="f-prio"><option value="">%s</option>%s</select></label>'
         '<label>%s <input id="f-text" type="search"></label>'
-        '<span id="f-count" class="muted" role="status" data-template="%s"></span></div>' % (
+        '<span id="f-count" class="muted" role="status" data-template="%s"></span></div>'
+        '<p id="f-print" class="print-note" hidden></p>' % (
             esc(t("Prioritaet")), esc(t("alle")), options, esc(t("Suche")),
             esc(t("%s von %s Fundstellen angezeigt"))),
         '<div class="table-wrap"><table id="findings-table"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
