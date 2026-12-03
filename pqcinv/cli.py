@@ -1,4 +1,4 @@
-"""Kommandozeile: pqc-inventory [OPTIONEN]"""
+"""Kommandozeile: pqc-inventory [OPTIONEN] | pqc-inventory diff ALT NEU"""
 import argparse
 import datetime
 import json
@@ -134,6 +134,9 @@ def build_parser(t):
 def main(argv=None):
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["diff"]:              # pqc-inventory diff ALT NEU: zwei Scans vergleichen (pqcinv/diff.py)
+        from .diff import main as diff_main
+        return diff_main(argv[1:])
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
     t = Translator(args.lang)
     if not os.path.isdir(args.root):
