@@ -36,7 +36,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | Slice | Status | Capability | Evidence | Why now |
 |---|---|---|---|---|
 | 0005-report-i18n | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0005-report-i18n/`, PR #7 | English report next to German; language switch `--lang` |
-| 0006-cbom-diff | Planned | inventory-output | | Compare two scans: what migrated, what is new, regression detection |
+| 0006-cbom-diff | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0006-cbom-diff/`, PR #8, review gates (security, spec/E2E, correctness: 8 findings fixed); also fixes CBOM depending on PYTHONHASHSEED | `pqc-inventory diff ALT NEU`: migrated/improved/regressed/new/removed, exit 1 on regression (CI gate), Markdown de/en + JSON |
 | 0007-sarif-html-output | In flight | inventory-output | `openspec/changes/0007-sarif-html-output/` | SARIF for code-scanning dashboards, single-file HTML report |
 
 ## Phase 3 - Coverage

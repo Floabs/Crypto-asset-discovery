@@ -139,6 +139,26 @@ Texte folgen `--lang`, IDs und Fingerprints nicht. Hochladen in GitHub Code Scan
 oder per `gh api repos/OWNER/REPO/code-scanning/sarifs -f commit_sha=… -f ref=refs/heads/main -f sarif="$(gzip -c
 findings.sarif | base64 -w0)"`. Andere Werkzeuge (DefectDojo, SonarQube, VS Code SARIF Viewer) lesen die Datei direkt.
 
+## Scans vergleichen
+
+```bash
+pqc-inventory diff ALT NEU                 # Markdown-Vergleich auf stdout
+pqc-inventory diff ALT NEU -o vergleich/   # schreibt vergleich/diff.md und vergleich/diff.json
+pqc-inventory diff ALT NEU --json          # sprachneutrales JSON auf stdout
+pqc-inventory diff ALT NEU --lang en       # Bericht auf Englisch
+```
+
+`ALT` und `NEU` sind Scan-Ausgabeverzeichnisse oder `cbom.cdx.json`-Dateien. Fundstellen werden über ihre stabile
+`bom-ref` zugeordnet; ein erneuertes Zertifikat oder ein getauschter Schlüssel am selben Ort gilt als *ersetzt*,
+wenn die Zuordnung eindeutig ist. Jede Fundstelle wird eingeordnet als **auf PQC migriert**, verbessert,
+**verschlechtert**, sonst geändert, neu oder entfallen; dazu neue/entfallene/umgestufte Verfahren und
+Bibliotheksänderungen (Version, PQC-Fähigkeit).
+
+**Regression** = eine Fundstelle, deren Priorität (bei Gleichstand: Status) schlechter wurde, oder eine neue
+Fundstelle mit P1/P2. Exit-Code `0` = keine Regression, `1` = Regression (z. B. als CI-Gate), `2` = Aufruf- oder
+Eingabefehler. Unterschiedliche Hosts, Rechte (root/kein root), Werkzeugversionen oder vertauschte Reihenfolge
+werden als Einschränkung im Bericht genannt.
+
 ## Optionen
 
 ```
