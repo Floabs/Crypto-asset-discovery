@@ -122,6 +122,10 @@ CBOM-Struktur: Verfahren als `cryptographic-asset` (`assetType: algorithm`, mit 
 Schlüssel (`related-crypto-material`), Protokolle (`protocol`, mit `cipherSuites`), Bibliotheken (`library` mit
 `purl`), Binaries (`application`). `dependencies` verknüpft Bibliotheken (`provides`) und Fundstellen (`dependsOn`)
 mit den Verfahren; Fundorte stehen in `evidence.occurrences`, Einstufung in `properties` (`pqc:*`).
+Menschenlesbare Texte stehen dort auf Deutsch und zusätzlich auf Englisch mit der Endung `_en`
+(`pqc:recommendation_en`, `pqc:priority_en`, `pqc:priority_reason_en`, `pqc:flags_en`, `pqc:status_en`,
+`pqc:advisory_en`, `pqc:purpose_en`, `pqc:role_en`, `pqc:protection_en`, `pqc:name_en` für vom Scanner gebildete
+Namen), unabhängig von `--lang`. Werkzeuge nehmen `pqc:X_en` und fallen auf `pqc:X` zurück.
 
 SARIF: ein Ergebnis je Fundstelle mit Priorität P1-P4 (Level `error` für P1/P2, `warning` für P3, `note` für
 P4), eine Regel je Prioritätsbegründung mit stabiler ID (`pqc/world-readable-private-key`,
@@ -201,7 +205,7 @@ keine CBOM von pqc-inventory, bereits zusammengeführte Flotten-CBOM, Ausgabever
 ```
 pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
               [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
-              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en]
+              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en|auto]
               [--root DIR | --image PATH [--image-ref REF] [--platform OS/ARCH] [--image-max-gb N]]
 ```
 
@@ -211,6 +215,9 @@ pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--s
 - `--lang en`: Report (`report.md`, `report.html`), SARIF-Texte, CSV-Werte, Konsole und `--help` auf Englisch (Standard: `de`, unabhängig von `LANG`).
   `cbom.cdx.json` und `summary.json` sind sprachneutral und für beide Sprachen identisch, Scans bleiben also
   vergleichbar. English: `pqc-inventory --lang en --help`.
+- `--lang auto`: Sprache aus der Umgebung wie bei gettext (`LC_ALL`, `LC_MESSAGES`, `LANG`, davor die Liste in
+  `LANGUAGE`); deutsche Locales ergeben `de`, alles andere (auch `C`/`POSIX` oder nichts gesetzt) `en`. Gilt auch für
+  `diff` und `merge`. Die CBOM hängt davon nicht ab.
 
 - `--root DIR`: entpacktes Container-Image oder Root-Dateisystem offline scannen, ohne es zu starten (siehe unten).
 - `--image PATH`: Image-Archiv (`docker save`, `podman save`) oder OCI-Layout direkt scannen (siehe unten).

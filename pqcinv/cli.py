@@ -10,7 +10,7 @@ import time
 
 from . import __version__
 from .core import Context
-from .i18n import DEFAULT_LANG, LANGS, Translator
+from .i18n import AUTO, DEFAULT_LANG, LANG_CHOICES, LANGS, Translator, resolve_lang
 from .html_report import build_html
 from .output import build_cbom, build_report, prioritize, summary, write_csv
 from .sarif import SARIF_RESULT_LIMIT, build_sarif
@@ -107,6 +107,7 @@ def _requested_lang(argv):
         lang = pre.parse_known_args(argv)[0].lang
     except SystemExit:          # z. B. "--lang" ohne Wert: der eigentliche Parser meldet den Fehler
         return DEFAULT_LANG
+    lang = resolve_lang(lang)
     return lang if lang in LANGS else DEFAULT_LANG
 
 
@@ -142,9 +143,9 @@ def build_parser(t):
     ap.add_argument("--max-file-mb", type=int, default=2,
                     help=t("max. Dateigroesse fuer Schluessel/Secret-Suche (MB)"))
     ap.add_argument("--secrets-tool", choices=["auto", "gitleaks", "builtin"], default="auto")
-    ap.add_argument("--lang", choices=list(LANGS), default=DEFAULT_LANG,
-                    help=t("Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json "
-                           "sind sprachneutral"))
+    ap.add_argument("--lang", choices=list(LANG_CHOICES), default=DEFAULT_LANG,
+                    help=t("Sprache von report.md, CSV-Werten und Konsole (Standard: de; auto = aus LANGUAGE/LC_ALL/"
+                           "LC_MESSAGES/LANG, sonst en); CBOM und summary.json sind sprachneutral"))
     ap.add_argument("--version", action="version", version="pqc-inventory " + __version__)
     return ap
 
@@ -159,6 +160,8 @@ def main(argv=None):
         from .merge import main as merge_main
         return merge_main(argv[1:])
     args = build_parser(Translator(_requested_lang(argv))).parse_args(argv)
+    args.lang_auto = args.lang == AUTO
+    args.lang = resolve_lang(args.lang)
     t = Translator(args.lang)
     if args.image is not None:
         if os.path.realpath(args.root) != "/":
@@ -248,6 +251,8 @@ def _scan(args, t, root, fs_meta=None, image=None, image_notes=()):
     elif not ctx.is_root:
         ctx.note("Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer "
                  "Benutzer und 'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory")
+    if args.lang_auto:
+        ctx.log(t("Sprache (--lang auto): %s", args.lang))
     t0 = time.time()
     system_info(ctx)
     ctx.log("Ausgabe nach %s" % ctx.out)
