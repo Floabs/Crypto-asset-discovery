@@ -615,6 +615,34 @@ UI = {
     "max. Dateigroesse fuer Schluessel/Secret-Suche (MB)": "max. file size for the key/secret search (MB)",
     "Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json sind sprachneutral":
         "language of report.md, CSV values and console (default: de); CBOM and summary.json are language-neutral",
+
+    # ------------------------------------------------------------------ findings.sarif (sarif.py)
+    "Sonstiger Befund": "Other finding",
+    "Migrationsprioritaet %s: %s": "Migration priority %s: %s",
+    ". Empfehlung: %s": ". Recommendation: %s",
+    "Einstufung, Prioritaet und Empfehlung je Verfahren stehen in report.md (Abschnitte 2 und 3) und in der CBOM.":
+        "Classification, priority and recommendation per algorithm are in report.md (sections 2 and 3) and in the "
+        "CBOM.",
+    "Dateisystem des gescannten Hosts %s": "File system of the scanned host %s",
+
+    # ------------------------------------------------------------------ report.html (html_report.py)
+    "Krypto-Inventar (CBOM) – %s": "Crypto inventory (CBOM) – %s",
+    "Inhalt": "Contents",
+    "Alle Fundstellen": "All findings",
+    "Jede Fundstelle des Scans (wie findings.csv); filtern nach Prioritaet oder Text, sortieren per Klick auf die "
+    "Spaltenueberschrift.":
+        "Every finding of the scan (as in findings.csv); filter by priority or text, sort by clicking a column "
+        "heading.",
+    "alle": "all",
+    "Suche": "Search",
+    "%s von %s Fundstellen angezeigt": "%s of %s findings shown",
+    "Name": "Name",
+    "Algorithmen": "Algorithms",
+    "Begruendung": "Reason",
+    "Erstellt von pqc-inventory %s. Maschinenlesbar: cbom.cdx.json (CycloneDX 1.6), findings.sarif (SARIF 2.1.0), "
+    "findings.csv, summary.json.":
+        "Created by pqc-inventory %s. Machine-readable: cbom.cdx.json (CycloneDX 1.6), findings.sarif (SARIF 2.1.0), "
+        "findings.csv, summary.json.",
 }
 
 

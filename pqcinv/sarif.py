@@ -1,0 +1,180 @@
+"""SARIF 2.1.0 output (findings.sarif) for code-scanning and vulnerability dashboards.
+
+One result per finding with migration priority P1-P4. One rule per priority reason (``output.prioritize``), with a
+stable, language-neutral id; texts follow the run's language (``ctx.tr``), everything a machine keys on (ids, levels,
+locations, fingerprints, properties) does not. Findings are located relative to the base id ``HOSTROOT``
+(``file:///``). No secret material: no snippets, not even the redacted hint of a secret.
+"""
+import datetime
+import hashlib
+from urllib.parse import quote
+
+from . import __version__
+from .classify import classify
+from .output import PRIO_DE, WHY_LATTICE_LEVEL, WHY_LATTICE_LONGLIVED, asset_name, translator
+
+SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
+INFO_URI = "https://github.com/Floabs/Crypto-asset-discovery"
+HELP_URI = INFO_URI + "/blob/main/openspec/specs/quantum-risk-classification/spec.md"
+FINGERPRINT = "pqcInventoryFinding/v1"
+BASE_ID = "HOSTROOT"
+
+LEVEL = {1: "error", 2: "error", 3: "warning", 4: "note"}
+SEVERITY = {1: "9.5", 2: "7.5", 3: "5.0", 4: "2.0"}       # GitHub: >=9 critical, >=7 high, >=4 medium, else low
+LANG_TAG = {"de": "de-DE", "en": "en-US"}
+
+# (rule id, default priority, priority reason as set by output.prioritize). The reason is a German message id and
+# the rule's text; the id never changes when the wording does. tests/unit/test_sarif_html.py fails when
+# prioritize() can assign a reason that is missing here.
+SARIF_RULES = [
+    ("pqc/world-readable-private-key", 1, "privater Schluessel fuer alle Benutzer lesbar"),
+    ("pqc/broken-algorithm-in-use", 1, "klassisch gebrochenes Verfahren in Verwendung"),
+    ("pqc/classical-kex-exposed", 1, "Schluesselaustausch ohne PQC an erreichbarem Dienst (Harvest-now-decrypt-later)"),
+    ("pqc/broken-algorithm-enabled", 2,
+     "klassisch gebrochenes Verfahren aktiviert (nicht bevorzugt / Dienst nicht aktiv)"),
+    ("pqc/classical-kex", 2, "Schluesselaustausch ohne PQC (Harvest-now-decrypt-later)"),
+    ("pqc/embedded-public-key-crypto", 2, "eigene/eingebettete Public-Key-Krypto - nur durch Hersteller/Neubau migrierbar"),
+    ("pqc/plaintext-secret-world-readable", 2, "Secret im Klartext, weltlesbar"),
+    ("pqc/long-lived-vulnerable-certificate", 2, "quantum-unsicheres Zertifikat mit Gueltigkeit ueber 2030"),
+    ("pqc/vulnerable-service-key", 2, "quantum-unsicherer Schluessel eines Dienstes"),
+    ("pqc/embedded-legacy-crypto", 3, "eigene/eingebettete Implementierung veralteter Verfahren (MD5/SHA-1/DES ...)"),
+    ("pqc/plaintext-secret", 3, "Secret im Klartext"),
+    ("pqc/classical-authentication", 3, "Schluesselaustausch PQ-Hybrid, Authentisierung noch klassisch (RSA/ECC)"),
+    ("pqc/vulnerable-certificate", 3, "quantum-unsicheres Zertifikat (bei Erneuerung migrieren)"),
+    ("pqc/vulnerable-user-key", 3, "quantum-unsicherer Benutzer-/sonstiger Schluessel"),
+    ("pqc/vulnerable-public-key", 3, "quantum-unsicherer oeffentlicher Schluessel"),
+    ("pqc/vulnerable-algorithm-configured", 3, "quantum-unsicheres Verfahren konfiguriert"),
+    ("pqc/test-material", 4, "Test-/Beispielmaterial aus Softwarepaket (nicht produktiv, ggf. entfernen)"),
+    ("pqc/trust-anchor-classical", 4, "Vertrauensanker/Keyring - Migration durch CA bzw. Distribution"),
+    ("pqc/ca-store-trust-anchor", 4, "Vertrauensanker im CA-Store - Migration durch CA/Distribution"),
+    ("pqc/embedded-symmetric-crypto", 4, "eigene/eingebettete symmetrische Krypto/Hashes"),
+    ("pqc/secret-in-test-file", 4, "Secret in Test-/Beispieldatei"),
+    ("pqc/cnsa2-gap", 4, "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)"),
+    ("pqc/legacy-or-cnsa2-gap", 4, "veraltet bzw. nicht CNSA-2.0-konform"),
+    ("pqc/legacy-algorithm", 4, "veraltetes Verfahren"),
+    ("pqc/lattice-below-highest-level", 4, WHY_LATTICE_LEVEL),
+    ("pqc/long-lived-lattice-signature", 4, WHY_LATTICE_LONGLIVED),
+]
+RULE_BY_REASON = {reason: (rid, prio) for rid, prio, reason in SARIF_RULES}
+OTHER = "pqc/other"           # a reason without a rule (never expected; the coverage test guards it)
+
+
+def _clean(s):
+    """Text safe for UTF-8 JSON: surrogate-escaped bytes of non-UTF-8 file names become U+FFFD."""
+    s = "" if s is None else str(s)
+    return s.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def uri_of(path):
+    """Host path -> uri relative to HOSTROOT (file:///), percent-encoded; non-UTF-8 bytes keep their value."""
+    return quote(path.lstrip("/"), safe="/", errors="surrogateescape")
+
+
+def fingerprint(a):
+    ident = "\0".join([a["kind"], a.get("path") or "", a["name"]])
+    return hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _rule_name(rid):
+    return "".join(w.capitalize() for w in rid.split("/", 1)[1].split("-"))
+
+
+def _recommendation(a, t):
+    """Short recommendation per algorithm family, worded as in report.md section 2."""
+    recs, seen = [], set()
+    for x in a.get("algorithms", []):
+        c = classify(x)
+        if not c or c["status"] in ("safe", "hybrid") or not c.get("recommendation") or c["family"] in seen:
+            continue
+        seen.add(c["family"])
+        parts = c["recommendation"].split("; ")
+        rec = t("sofort ersetzen, dann %s", t.text(parts[1])) if parts[0].startswith("Sofort") and len(parts) > 1 \
+            else t.text(parts[0])
+        recs.append("%s: %s" % (c["family"], rec))
+    return " / ".join(recs[:2])
+
+
+def _rule(rid, prio, reason, t):
+    text = t.text(reason) if reason else t("Sonstiger Befund")
+    return {"id": rid, "name": _rule_name(rid),
+            "shortDescription": {"text": _clean(text)},
+            "fullDescription": {"text": _clean(t("Migrationsprioritaet %s: %s", t.text(PRIO_DE[prio]), text))},
+            "helpUri": HELP_URI,
+            "help": {"text": _clean(t("Einstufung, Prioritaet und Empfehlung je Verfahren stehen in report.md "
+                                      "(Abschnitte 2 und 3) und in der CBOM."))},
+            "defaultConfiguration": {"level": LEVEL[prio]},
+            "properties": {"tags": ["security", "cryptography", "post-quantum"], "precision": "high",
+                           "security-severity": SEVERITY[prio], "problem.severity": LEVEL[prio]}}
+
+
+def _result(a, rid, t):
+    p = a["priority"]
+    name = asset_name(a, t)
+    msg = t("%s: %s", t.text(a.get("priority_reason")) or t("Sonstiger Befund"), name)
+    rec = _recommendation(a, t)
+    if rec:
+        msg += t(". Empfehlung: %s", rec)
+    res = {"ruleId": rid, "level": LEVEL[p], "message": {"text": _clean(msg)},
+           "partialFingerprints": {FINGERPRINT: fingerprint(a)},
+           "properties": {"priority": "P%d" % p, "status": a.get("status", "unknown"), "kind": a["kind"],
+                          "algorithms": [_clean(x) for x in a.get("algorithms", [])],
+                          "pqBasis": list(a.get("pq_basis") or [])}}
+    path = a.get("path")
+    if path:
+        loc = {"physicalLocation": {"artifactLocation": {"uri": uri_of(path), "uriBaseId": BASE_ID}}}
+        if a["kind"] == "secret" and isinstance(a.get("line"), int) and a["line"] > 0:
+            loc["physicalLocation"]["region"] = {"startLine": a["line"]}
+    else:
+        # name is display text (follows --lang); fullyQualifiedName is the finding's language-neutral reference
+        loc = {"logicalLocations": [{"name": _clean(name), "fullyQualifiedName": a.get("ref") or fingerprint(a),
+                                     "kind": "resource"}]}
+    res["locations"] = [loc]
+    return res
+
+
+def build_sarif(ctx, end=None):
+    """SARIF log (dict) for ctx's prioritised inventory. ``end``: end time of the scan (default: now)."""
+    t = translator(ctx)
+    inv, sysi = ctx.inv, ctx.inv.system
+    findings = [a for a in inv.assets if a.get("priority") in LEVEL]
+    used, results = {}, []
+    for a in findings:
+        reason = a.get("priority_reason") or ""
+        rid, prio = RULE_BY_REASON.get(reason, (OTHER, a["priority"]))
+        if rid == OTHER:
+            prio = min(prio, used.get(OTHER, (None, 4, ""))[1])
+        used[rid] = (rid, prio, reason if rid != OTHER else "")
+        results.append(_result(a, rid, t))
+    results.sort(key=lambda r: (r["properties"]["priority"], r["ruleId"],
+                                r["locations"][0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", ""),
+                                r["partialFingerprints"][FINGERPRINT]))
+    rules = [_rule(rid, prio, reason, t) for rid, prio, reason in sorted(used.values())]
+    index = {r["id"]: i for i, r in enumerate(rules)}
+    for r in results:
+        r["ruleIndex"] = index[r["ruleId"]]
+    end = end or datetime.datetime.now(datetime.timezone.utc)
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    host = _clean(sysi.get("hostname", ""))
+    run = {
+        "tool": {"driver": {"name": "pqc-inventory", "version": __version__, "semanticVersion": __version__,
+                            "informationUri": INFO_URI, "rules": rules}},
+        "automationDetails": {"id": "pqc-inventory/%s/" % (host or "host")},
+        "originalUriBaseIds": {BASE_ID: {"uri": "file:///",
+                                         "description": {"text": _clean(t("Dateisystem des gescannten Hosts %s",
+                                                                          host))}}},
+        "invocations": [{"executionSuccessful": True,
+                         "startTimeUtc": ctx.started.astimezone(datetime.timezone.utc).strftime(fmt),
+                         "endTimeUtc": end.astimezone(datetime.timezone.utc).strftime(fmt),
+                         "toolExecutionNotifications": [{"level": "note", "message": {"text": _clean(t.text(n))}}
+                                                        for n in ctx.notes]}],
+        "language": LANG_TAG.get(t.lang, t.lang),
+        "columnKind": "unicodeCodePoints",
+        "results": results,
+        "properties": {"host": host, "os": _clean(sysi.get("os_pretty", "")),
+                       "findingsByPriority": {"P%d" % p: sum(1 for a in findings if a["priority"] == p)
+                                              for p in (1, 2, 3, 4)}},
+    }
+    if not ctx.notes:
+        del run["invocations"][0]["toolExecutionNotifications"]
+    return {"$schema": SCHEMA_URI, "version": "2.1.0", "runs": [run]}
+

@@ -47,7 +47,7 @@ findings.sarif SHALL contain no secret value, no code snippet and no secret hint
 - THEN its result has region startLine 1 and the file contains neither the token nor its redacted hint
 
 ### Requirement: SARIF language
-SARIF message, rule description and notification texts SHALL follow `--lang`; rule ids, levels, locations, fingerprints and properties SHALL NOT.
+SARIF message, rule description, notification and logical location display texts SHALL follow `--lang`; rule ids, levels, file locations, result order, fingerprints and properties SHALL NOT.
 
 #### Scenario: de and en
 - WHEN the same inventory is written with --lang de and with --lang en

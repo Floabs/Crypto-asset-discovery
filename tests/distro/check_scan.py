@@ -6,6 +6,7 @@ Exit 0 when every check passes; prints one line per check.
 import csv
 import json
 import os
+import re
 import sys
 
 OUT, FAMILY, PKGDB, PURL = sys.argv[1:5]
@@ -24,7 +25,8 @@ def read(name):
         return f.read()
 
 
-for f in ("cbom.cdx.json", "report.md", "findings.csv", "summary.json", "commands.log"):
+for f in ("cbom.cdx.json", "report.md", "report.html", "findings.sarif", "findings.csv", "summary.json",
+          "commands.log"):
     check("output file %s" % f, os.path.isfile(os.path.join(SCAN, f)))
 if failures:
     sys.exit(1)
@@ -110,6 +112,26 @@ for dp, _, fns in os.walk(OUT):
                 any(m in t for m in SERVICE_SECRETS):
             leaks.append(os.path.relpath(os.path.join(dp, fn), OUT))
 check("no secret or private key material in output", not leaks, str(leaks))
+
+# 0007 SARIF + HTML (schema validation of the SARIF runs on the host: validate_sarif.py)
+sarif = json.loads(read("findings.sarif"))
+res = sarif["runs"][0]["results"]
+check("SARIF 2.1.0 header", sarif.get("version") == "2.1.0" and sarif["runs"][0]["tool"]["driver"]["name"]
+      == "pqc-inventory")
+check("SARIF has one result per prioritised finding",
+      len(res) == sum(1 for r in rows if r["priority"].startswith("P")), "%d results" % len(res))
+wr_res = [r for r in res if r["ruleId"] == "pqc/world-readable-private-key" and
+          r["locations"][0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri")
+          == "srv/e2e/world-readable.key"]
+check("SARIF: world-readable key is an error", bool(wr_res) and wr_res[0]["level"] == "error",
+      str([r["ruleId"] for r in res][:10]))
+page = read("report.html")
+check("HTML report is a complete document", page.startswith("<!DOCTYPE html>") and page.rstrip().endswith("</html>"))
+style = page.split("<style>", 1)[-1].split("</style>", 1)[0]
+check("HTML report loads nothing", not re.search(r"<(link|img|iframe|object|embed)\b|<[a-z][^>]* (src|srcset)=", page)
+      and "url(" not in style and "@import" not in style, "external reference in report.html")
+check("HTML report lists every finding", page.count("<tr data-prio=") == len(rows),
+      "%d rows, %d findings" % (page.count("<tr data-prio="), len(rows)))
 
 report = read("report.md")
 check("report names the distribution", cbom["metadata"]["component"]["version"] in report)
