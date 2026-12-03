@@ -7,9 +7,24 @@ import re
 import uuid
 
 from . import __version__
-from .classify import STATUS_DE, classify, worst
+from .classify import BASIS_DE, LATTICE_STRUCTURED, PQ_BASES, STATUS_DE, classify, worst
 
 PRIO_DE = {1: "P1 kritisch", 2: "P2 hoch", 3: "P3 mittel", 4: "P4 niedrig", 0: "OK"}
+
+WHY_LATTICE_LEVEL = ("gitterbasierte PQC unter hoechster Stufe - Reserve wegen Gitter-Ergebnissen 2026-11: "
+                     "ML-KEM-1024/ML-DSA-87 bzw. Krypto-Agilitaet einplanen")
+WHY_LATTICE_LONGLIVED = ("langlebige Signatur nur gitterbasiert - fuer Vertrauensanker/Firmware hashbasierte "
+                         "Alternative (SLH-DSA, LMS/XMSS) bzw. Hybrid mit anderer Basis pruefen")
+
+
+def pq_bases(cl):
+    """PQC-Basen (gitter/hash/code) der eingestuften Verfahren einer Fundstelle, sortiert."""
+    return sorted({c["basis"] for c in cl if c.get("basis") in PQ_BASES})
+
+
+def lattice_below_max(cl):
+    """True, wenn ein reines (nicht hybrides) strukturiertes Gitterverfahren unter NIST-Level 5 genutzt wird."""
+    return any(c["status"] == "safe" and c.get("basis") in LATTICE_STRUCTURED and c["nist_level"] < 5 for c in cl)
 
 
 # ---------------------------------------------------------------- Priorisierung
@@ -25,6 +40,9 @@ def prioritize(ctx):
         flags = a.get("flags", [])
         cl = [classify(x) for x in a.get("algorithms", []) if classify(x)]
         cnsa_gap = any(c["status"] == "safe" and not c["cnsa2"] for c in cl)
+        a["pq_basis"] = pq_bases(cl)
+        lat_low = lattice_below_max(cl)
+        gap_why = WHY_LATTICE_LEVEL if lat_low else None
         path = a.get("path") or ""
         trust_anchor = a.get("ca_store") or (k == "keystore" and re.search(r"cacerts|truststore", path)) or \
             (k == "public-key" and (a.get("role") == "bekannter SSH-Server" or "/usr/share/keyrings" in path
@@ -40,7 +58,7 @@ def prioritize(ctx):
             elif st in ("broken", "legacy"):
                 p, why = 3, "eigene/eingebettete Implementierung veralteter Verfahren (MD5/SHA-1/DES ...)"
             elif cnsa_gap:
-                p, why = 4, "eigene/eingebettete symmetrische Krypto/Hashes"
+                p, why = 4, gap_why or "eigene/eingebettete symmetrische Krypto/Hashes"
         elif k == "secret":
             ww = a.get("file", {}).get("world_readable")
             p, why = (4, "Secret in Test-/Beispieldatei") if a.get("test_material") else (2, "Secret im Klartext, weltlesbar") if ww else (3, "Secret im Klartext")
@@ -60,7 +78,7 @@ def prioritize(ctx):
             elif st in ("vulnerable",):
                 p, why = 3, "Schluesselaustausch PQ-Hybrid, Authentisierung noch klassisch (RSA/ECC)"
             elif cnsa_gap:
-                p, why = 4, "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)"
+                p, why = 4, gap_why or "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)"
         elif k == "certificate":
             if st in ("vulnerable",):
                 if a.get("ca_store"):
@@ -69,6 +87,10 @@ def prioritize(ctx):
                     p, why = 2, "quantum-unsicheres Zertifikat mit Gueltigkeit ueber 2030"
                 else:
                     p, why = 3, "quantum-unsicheres Zertifikat (bei Erneuerung migrieren)"
+            elif st in ("safe", "hybrid") and (a.get("ca_store") or (a.get("not_after") or "") > "2035-12-31"):
+                sig = classify(a.get("signature_algorithm") or "")
+                if sig and sig.get("basis") in LATTICE_STRUCTURED:
+                    p, why = 4, WHY_LATTICE_LONGLIVED
         elif k in ("private-key", "dh-parameters", "csr"):
             if st == "vulnerable":
                 user_key = path.startswith(("/home/", "/root/")) or any(u.startswith(("Benutzer", "ssh (Client)"))
@@ -83,15 +105,18 @@ def prioritize(ctx):
             if st == "vulnerable":
                 p, why = 3, "quantum-unsicheres Verfahren konfiguriert"
             elif st == "legacy" or cnsa_gap:
-                p, why = 4, "veraltet bzw. nicht CNSA-2.0-konform"
+                p, why = 4, gap_why or "veraltet bzw. nicht CNSA-2.0-konform"
         if p == 0 and st == "legacy":
             p, why = 4, "veraltetes Verfahren"
+        if p == 0 and lat_low and not a.get("test_material"):
+            p, why = 4, WHY_LATTICE_LEVEL
         a["priority"], a["priority_reason"] = p, why
     # Bibliotheken: PQC-Faehigkeit
     for name, d in inv.libraries.items():
         algs = set(d.get("algorithms", set())) | set(d.get("symbol_algorithms", set()))
         cls = [classify(x) for x in algs if classify(x)]
-        d["pqc_capable"] = any(c["family"] in ("ML-KEM", "ML-DSA", "SLH-DSA", "Hybrid-KEM") for c in cls)
+        d["pqc_capable"] = any(c.get("basis") in PQ_BASES for c in cls)
+        d["pq_basis"] = pq_bases(cls)
         d["status"] = worst([c["status"] for c in cls]) if cls else "unknown"
 
 
@@ -144,6 +169,7 @@ def build_cbom(ctx):
              "properties": _props({"pqc:status": a["status"], "pqc:status_de": STATUS_DE[a["status"]],
                                    "pqc:threat": a["threat"], "pqc:cnsa2_compliant": str(a["cnsa2"]).lower(),
                                    "pqc:recommendation": a["recommendation"],
+                                   "pqc:math_basis": a.get("basis"), "pqc:advisory": a.get("advisory"),
                                    "pqc:found_by": ", ".join(sorted(a["sources"])),
                                    "pqc:raw_names": ", ".join(sorted(a["raw_names"])[:20])})}
         ev = _occ(a["occurrences"])
@@ -185,6 +211,7 @@ def build_cbom(ctx):
                       "pqc:priority": PRIO_DE.get(a.get("priority", 0)), "pqc:priority_reason": a.get("priority_reason"),
                       "pqc:flags": "; ".join(a.get("flags", [])), "pqc:used_by": ", ".join(a.get("used_by", []) or []),
                       "pqc:purpose": a.get("purpose"), "pqc:package": a.get("package"),
+                      "pqc:pq_basis": ", ".join(a.get("pq_basis") or []),
                       "pqc:file_owner": "%s:%s %s" % (a["file"]["owner"], a["file"]["group"], a["file"]["mode"])
                       if a.get("file") else ""}
         ev = _occ([a.get("path")] + a.get("also_at", []))
@@ -302,8 +329,12 @@ def summary(ctx):
         by_status[a.get("status", "unknown")] = by_status.get(a.get("status", "unknown"), 0) + 1
         by_prio[a.get("priority", 0)] = by_prio.get(a.get("priority", 0), 0) + 1
         by_kind[a["kind"]] = by_kind.get(a["kind"], 0) + 1
+    by_basis = {}
+    for a in inv.assets:
+        for b in a.get("pq_basis") or []:
+            by_basis[b] = by_basis.get(b, 0) + 1
     return {"assets": len(inv.assets), "algorithms": len(inv.algorithms), "libraries": len(inv.libraries),
-            "by_status": by_status, "by_priority": {PRIO_DE[k]: v for k, v in sorted(by_prio.items())},
+            "by_status": by_status, "by_pq_basis": by_basis, "by_priority": {PRIO_DE[k]: v for k, v in sorted(by_prio.items())},
             "by_kind": by_kind}
 
 
@@ -363,13 +394,15 @@ def build_report(ctx, cbom_name):
     L.append("- Bibliotheken mit PQC-Verfahren: %s" % (", ".join(sorted(pqlibs)) or "**keine**"))
     if sysi.get("crypto_policy"):
         L.append("- System-Crypto-Policy: %s" % sysi["crypto_policy"])
+    L.extend(pqc_trust_section(inv, s))
 
     # 2 Prioritaeten
     L.append("\n## 2. Migrationsprioritaeten\n")
     L.append("Bewertung nach Bedrohung (Shor > Grover), Harvest-now-decrypt-later-Risiko (Schluesselaustausch an "
              "erreichbaren Diensten zuerst), Lebensdauer (Gueltigkeit ueber 2030) und Migrierbarkeit. "
              "Zeitrahmen orientieren sich an NSA CNSA 2.0 (Netzwerkgeraete/Web/Cloud: PQC bevorzugt ab 2025, "
-             "ausschliesslich bis 2033) und dem EU-PQC-Fahrplan (Hochrisiko-Systeme bis 2030).\n")
+             "ausschliesslich bis 2033) und dem EU-PQC-Fahrplan (Hochrisiko-Systeme bis 2030). Die NSA hat am "
+             "2026-12-02 die beschleunigte Umstellung empfohlen; erster Schritt ist genau dieses Inventar.\n")
     for p in (1, 2, 3, 4):
         items = [a for a in inv.assets if a.get("priority") == p]
         if not items:
@@ -403,9 +436,11 @@ def build_report(ctx, cbom_name):
     L.append("### 3.1 In Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)\n")
     rows = []
     for n, a in sorted(used.items(), key=lambda kv: (order.index(kv[1]["status"]), kv[0])):
-        rows.append((n, a["primitive"], _st(a["status"]), a["nist_level"], "ja" if a["cnsa2"] else "nein",
-                     len(a["occurrences"]), ", ".join(sorted(a["sources"])), a["recommendation"]))
-    L.append(_t(rows, ["Verfahren", "Primitive", "Status", "NIST-Level", "CNSA 2.0", "Fundorte", "gefunden in", "Empfehlung"]))
+        rows.append((n, a["primitive"], _st(a["status"]), _basis(a.get("basis")), a["nist_level"],
+                     "ja" if a["cnsa2"] else "nein", len(a["occurrences"]), ", ".join(sorted(a["sources"])),
+                     a["recommendation"]))
+    L.append(_t(rows, ["Verfahren", "Primitive", "Status", "Basis", "NIST-Level", "CNSA 2.0", "Fundorte", "gefunden in",
+                       "Empfehlung"]))
     L.append("\n### 3.2 Von Bibliotheken unterstuetzt (nicht zwingend genutzt)\n")
     sup = {}
     for n, a in inv.algorithms.items():
@@ -516,14 +551,60 @@ def build_report(ctx, cbom_name):
                  (_st("vulnerable"), "Durch Shor-Algorithmus gebrochen: RSA, DH, ECDH/X25519, ECDSA, EdDSA."),
                  (_st("legacy"), "Veraltet, nicht akut gebrochen (HMAC-SHA1, Blowfish, CAST5, ECB-Modus)."),
                  (_st("hybrid"), "Klassisch + PQC kombiniert (z. B. X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519)."),
-                 (_st("safe"), "Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte CNSA 2.0 zeigt, ob zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87 erfuellt ist.")],
+                 (_st("safe"), "Quantum-resistent: AES, ChaCha20, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, LMS/XMSS. Spalte CNSA 2.0 zeigt, ob zusaetzlich AES-256/SHA-384+/ML-KEM-1024/ML-DSA-87/LMS/XMSS erfuellt ist.")],
                 ["Status", "Bedeutung"]))
+    L.append("\n### Mathematische Basis (Spalte Basis)\n")
+    L.append(_t([(_basis(b), BASIS_NOTE[b]) for b in ("lattice-module", "lattice-ntru", "lattice-unstructured", "hash", "code")],
+                ["Basis", "Einordnung (Stand 2026-12)"]))
     return "\n".join(L) + "\n"
+
+
+BASIS_ICON = {"lattice-module": "🔶", "lattice-ntru": "🔶", "lattice-unstructured": "🔷", "hash": "🔷", "code": "🔷"}
+BASIS_NOTE = {
+    "lattice-module": "ML-KEM, ML-DSA (und Hybride damit). Theoretischer quasi-polynomieller Quantenangriff "
+                      "(Anthropic, 2026-11-30); fuer genormte Parameter laut CIRG derzeit weit von praktisch, kein "
+                      "klassischer Fortschritt. Weiter einsetzen, aber hoechste Stufe, Hybride mit anderer Basis und "
+                      "Krypto-Agilitaet.",
+    "lattice-ntru": "FN-DSA (Falcon), sNTRUP761. Strukturiertes Gitter; Uebertragbarkeit der Ergebnisse ungeklaert.",
+    "lattice-unstructured": "FrodoKEM. Laut CIRG/Peikert keine Fortschritte gegen unstrukturierte Gitter.",
+    "hash": "SLH-DSA, LMS, XMSS. Nur von der Hashfunktion abhaengig, von den Gitter-Ergebnissen nicht betroffen; "
+            "erste Wahl fuer langlebige Signaturen, Firmware und Vertrauensanker (LMS/XMSS: CNSA 2.0).",
+    "code": "HQC, Classic McEliece, BIKE. Andere mathematische Basis, nicht betroffen; HQC ist NISTs zweiter KEM "
+            "(Norm in Arbeit).",
+}
+
+
+def _basis(b):
+    if not b:
+        return ""
+    return ("%s %s" % (BASIS_ICON[b], BASIS_DE[b])) if b in BASIS_ICON else BASIS_DE.get(b, b)
+
+
+def pqc_trust_section(inv, s):
+    """Report-Abschnitt 'PQC-Vertrauenslage': wie viel haengt an gitterbasierter PQC, was ist hashbasiert?"""
+    L = ["\n**PQC-Vertrauenslage (Stand 2026-12)**\n"]
+    pq = {n: a for n, a in inv.algorithms.items() if a.get("basis") in PQ_BASES}
+    if not pq:
+        L.append("Keine PQC-Verfahren gefunden. Die Gitter-Ergebnisse vom 2026-11 aendern daran nichts: RSA/ECC "
+                 "bleiben durch Shor gebrochen, die Migration hat Vorrang.")
+        return L
+    L.append(_t([(_basis(b), ", ".join(sorted(n for n, a in pq.items() if a["basis"] == b)),
+                  s.get("by_pq_basis", {}).get(b, 0)) for b in PQ_BASES if any(a["basis"] == b for a in pq.values())],
+                ["Basis", "Verfahren", "Fundstellen"]))
+    lat = [n for n, a in pq.items() if a["basis"] in LATTICE_STRUCTURED]
+    if lat:
+        L.append("\n🔶 Strukturierte Gitterverfahren (%s) bleiben empfohlen und quantum-resistent eingestuft. Seit "
+                 "2026-11-30 gibt es aber einen theoretischen Quantenangriff mit quasi-polynomieller Laufzeit auf "
+                 "Modul-Gitter; fuer die genormten Parameter ist er laut CIRG weit von praktisch. Empfehlung: hoechste "
+                 "Stufe (ML-KEM-1024/ML-DSA-87), Hybride mit anderer mathematischer Basis, Krypto-Agilitaet; fuer "
+                 "langlebige Signaturen hashbasierte Verfahren (SLH-DSA, LMS/XMSS). Details: "
+                 "`docs/pqc-vertrauenslage.md`." % ", ".join(sorted(lat)))
+    return L
 
 
 def write_csv(ctx, path):
     cols = ["priority", "status", "kind", "name", "path", "algorithms", "key_algorithm", "key_bits", "signature_algorithm",
-            "not_after", "package", "used_by", "flags", "priority_reason"]
+            "not_after", "package", "used_by", "flags", "priority_reason", "pq_basis"]
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(cols)
@@ -532,4 +613,4 @@ def write_csv(ctx, path):
                         a["name"], a.get("path") or "", ", ".join(a.get("algorithms", [])), a.get("key_algorithm", ""),
                         a.get("key_bits", ""), a.get("signature_algorithm", ""), a.get("not_after", ""),
                         a.get("package", ""), ", ".join(a.get("used_by", []) or []), "; ".join(a.get("flags", [])),
-                        a.get("priority_reason", "")])
+                        a.get("priority_reason", ""), ", ".join(a.get("pq_basis") or [])])
