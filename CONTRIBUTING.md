@@ -77,6 +77,20 @@ you offer it on the issue and the maintainer agrees, by you.
 5. Open one PR for the one change, using the PR template. Archive (`openspec archive NNNN-<slug>`)
    happens when it merges.
 
+## CI
+
+Every pull request runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+| Job | What it checks | Run it locally |
+|---|---|---|
+| `lint` | ruff (syntax errors + pyflakes, Python 3.8 target), shellcheck, `openspec validate --all --strict`, YAML of `.github/` | `tests/lint.sh` (tools: `pip install -r tests/requirements-lint.txt`, shellcheck, Node.js) |
+| `unit` | `pytest` on Python 3.8 to 3.14, CBOM schema validation, standard-library-only imports; any skipped test fails | `pip install -r tests/requirements-unit.txt` then `PQC_CI_NO_SKIP=1 python3 -m pytest -q -rs` |
+| `distro` | `install.sh` + full scan in a fresh container per distribution, CBOM against CycloneDX 1.6 | `tests/distro/run.sh <name>` (Docker or Podman) |
+| `ci-ok` | all of the above succeeded | (the one status to require) |
+
+Without `PQC_CI_NO_SKIP=1`, tests and lint steps whose tool is missing on your machine are skipped
+with a note; CI never skips. Actions are pinned to commit SHAs and updated by Dependabot.
+
 ## Non-negotiables
 
 These come from [`openspec/project.md`](openspec/project.md) and are checked in review:
