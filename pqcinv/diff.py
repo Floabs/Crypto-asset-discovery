@@ -402,13 +402,16 @@ def _when(ts):
         t = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
     except ValueError:
         return None
-    if m.group(2):
-        t += datetime.timedelta(seconds=float("0" + m.group(2)))
-    z = m.group(3)
-    if z and z != "Z":
-        sign = 1 if z[0] == "+" else -1
-        hh, mm = int(z[1:3]), int(z[-2:])
-        t -= sign * datetime.timedelta(hours=hh, minutes=mm)
+    try:            # 0001-01-01T00:00:00+01:00 oder 9999-12-31T23:59:59.9-01:00 liegen ausserhalb von datetime
+        if m.group(2):
+            t += datetime.timedelta(seconds=float("0" + m.group(2)))
+        z = m.group(3)
+        if z and z != "Z":
+            sign = 1 if z[0] == "+" else -1
+            hh, mm = int(z[1:3]), int(z[-2:])
+            t -= sign * datetime.timedelta(hours=hh, minutes=mm)
+    except OverflowError:
+        return None
     return t
 
 
