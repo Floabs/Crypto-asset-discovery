@@ -21,13 +21,20 @@ def system_info(ctx):
     s["hostname"] = socket.gethostname()
     s["kernel"] = platform.release()
     s["machine"] = platform.machine()
-    try:
-        osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', open("/etc/os-release").read(), re.M))
-    except OSError:
-        osr = {}
+    from .pkgdb import family_of, read_os_release
+    osr = read_os_release()
     s["os_pretty"] = osr.get("PRETTY_NAME", platform.platform())
     s["os_id"] = osr.get("ID", "linux")
-    s["dpkg_arch"] = ctx.run(["dpkg", "--print-architecture"], record=False).strip() if ctx.have("dpkg") else ""
+    s["os_family"] = family_of(osr)
+    s["package_db"] = ctx.pkgdb.backend or "keine"
+    arch = ""
+    if ctx.have("dpkg"):
+        arch = ctx.run(["dpkg", "--print-architecture"], record=False).strip()
+    elif ctx.have("apk"):
+        arch = ctx.run(["apk", "--print-arch"], record=False).strip()
+    s["pkg_arch"] = arch or platform.machine()
+    if not ctx.pkgdb.backend:
+        ctx.note("Keine bekannte Paketdatenbank gefunden (dpkg/rpm/pacman/apk) - Paketzuordnung entfaellt")
     tools = {}
     for t, cmd in (("openssl", ["openssl", "version"]), ("OpenSSH", ["ssh", "-V"]), ("gpg", ["gpg", "--version"]),
                    ("gnutls-cli", ["gnutls-cli", "--version"]), ("gitleaks", ["gitleaks", "version"]),

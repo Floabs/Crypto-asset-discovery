@@ -16,9 +16,10 @@ from .software import iter_files, SKIP_DIRS
 
 DEFAULT_KEY_DIRS = ["/etc", "/home", "/root", "/opt", "/srv", "/var/lib", "/var/www", "/usr/local",
                     "/usr/share/ca-certificates", "/usr/lib/ssl", "/usr/share/keyrings", "/usr/lib/jvm",
-                    "/var/backups", "/boot/efi"]
+                    "/var/backups", "/boot/efi", "/usr/share/pki", "/usr/share/ca-certificates-java"]
 KEY_SKIP = SKIP_DIRS + ("/var/lib/dpkg", "/var/lib/apt/lists", "/var/lib/docker", "/var/lib/containerd",
-                        "/var/cache")
+                        "/var/cache", "/var/lib/rpm", "/var/lib/dnf", "/var/lib/pacman", "/var/lib/zypp",
+                        "/var/lib/flatpak/repo", "/var/lib/snapd/snaps")
 EXT_BINARY = (".der", ".cer", ".crt", ".p12", ".pfx", ".jks", ".keystore", ".truststore", ".bcfks",
               ".p7b", ".p7c", ".gpg", ".kbx", ".pgp", ".key", ".keytab", ".pk8", ".cert")
 PEM_RE = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----\r?\n.*?-----END \1-----", re.S)
@@ -38,6 +39,14 @@ PATH_HINTS = [
     ("/.ssh/", "SSH-Benutzerschluessel", "ssh (Client)"),
     ("/etc/apt/", "Signaturpruefung von Paketquellen", "APT"),
     ("/usr/share/keyrings/", "Signaturpruefung von Paketquellen", "APT/gpgv"),
+    ("/etc/pki/rpm-gpg/", "Signaturpruefung von Paketquellen", "RPM (dnf/yum/zypper)"),
+    ("/usr/share/distribution-gpg-keys/", "Signaturpruefung von Paketquellen", "RPM (dnf)"),
+    ("/usr/lib/rpm/gnupg/", "Signaturpruefung von Paketquellen", "RPM (zypper)"),
+    ("/etc/zypp/", "Signaturpruefung von Paketquellen", "zypper"),
+    ("/etc/pacman.d/gnupg/", "Keyring der Paketverwaltung", "pacman-key"),
+    ("/usr/share/pacman/keyrings/", "Signaturpruefung von Paketquellen", "pacman"),
+    ("/etc/apk/keys/", "Signaturpruefung von Paketquellen", "apk"),
+    ("/usr/share/apk/keys/", "Signaturpruefung von Paketquellen", "apk"),
     ("/.gnupg/", "GnuPG-Benutzerschluessel", "gpg"),
     ("/etc/letsencrypt/", "Let's-Encrypt-Zertifikat/-Schluessel", "certbot -> Webserver"),
     ("/var/lib/shim-signed/", "Secure-Boot-MOK (Modulsignatur)", "DKMS/Kernel"),
@@ -62,6 +71,23 @@ TEST_RE = re.compile(r"/(tests?|testdata|testing|test[-_]?certs?|test[-_]?data|d
 def is_test_material(path):
     """Mit Software ausgeliefertes Test-/Beispielmaterial (oeffentlich bekannt, nicht produktiv)."""
     return bool(TEST_RE.search(path or ""))
+
+
+# Keyrings with which the package manager verifies repositories (all supported families)
+REPO_KEYRING_HINTS = ("/etc/apt/", "/usr/share/keyrings/", "/etc/pki/rpm-gpg/", "/usr/share/distribution-gpg-keys/",
+                      "/usr/lib/rpm/gnupg/", "/etc/zypp/", "/usr/share/pacman/keyrings/", "/etc/apk/keys/",
+                      "/usr/share/apk/keys/")
+
+
+def is_repo_keyring(path):
+    return any(h in (path or "") for h in REPO_KEYRING_HINTS)
+
+
+# Trust-store locations of Debian, RHEL/Fedora, SUSE, Arch and Alpine
+CA_STORE_HINTS = ("/usr/share/ca-certificates/", "/etc/ssl/certs/", "certifi", "/usr/lib/jvm/", "/etc/pki/ca-trust",
+                  "/usr/share/pki/ca-trust-source", "/usr/share/pki/trust", "/etc/pki/tls/certs/ca-bundle",
+                  "/etc/ca-certificates/", "/var/lib/ca-certificates/", "/etc/ssl/cert.pem", "ca-bundle",
+                  "cacerts", "/etc/pki/java/")
 
 
 def hint(path):
@@ -173,8 +199,7 @@ class KeyScanner:
         algs = [x for x in (sig, keyname) if x]
         status = worst([classify(a)["status"] for a in algs if classify(a)] or ["unknown"])
         base = self._base(path)
-        ca_store = any(x in path for x in ("/usr/share/ca-certificates/", "/etc/ssl/certs/", "certifi",
-                                           "/usr/lib/jvm/", "/etc/pki/ca-trust", "ca-bundle", "cacerts"))
+        ca_store = any(x in path for x in CA_STORE_HINTS)
         flags = []
         exp = na and na < self.now.isoformat()
         if exp:
