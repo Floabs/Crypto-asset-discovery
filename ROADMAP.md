@@ -38,6 +38,8 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | 0005-report-i18n | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0005-report-i18n/`, PR #7 | English report next to German; language switch `--lang` |
 | 0006-cbom-diff | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0006-cbom-diff/`, PR #8, review gates (security, spec/E2E, correctness: 8 findings fixed); also fixes CBOM depending on PYTHONHASHSEED | `pqc-inventory diff ALT NEU`: migrated/improved/regressed/new/removed, exit 1 on regression (CI gate), Markdown de/en + JSON |
 | 0007-sarif-html-output | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0007-sarif-html-output/`, PR #10, review gates (correctness, security, spec, browser: 12 findings fixed, incl. 2 pre-existing: non-UTF-8 file names aborted the scan, line breaks in host values split report rows) | SARIF for code-scanning dashboards, single-file HTML report |
+| 0014-output-i18n-followups | Planned | inventory-output | | From 0005 out of scope: English text layer for CBOM properties (`pqc:recommendation`, priority reasons) and an explicit `--lang auto` |
+| 0015-sarif-cwe-taxonomy | Planned | inventory-output | | From 0007 out of scope: CWE taxonomy (`run.taxonomies`) for SARIF rules, rule ids unchanged |
 
 ## Phase 3 - Coverage
 
@@ -46,3 +48,6 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | 0008-container-image-scan | Shipped | host-platform-support, service-crypto-configuration, inventory-output | `openspec/changes/archive/2026-12-03-0008-container-image-scan/`, PR #9, review gates 17 findings fixed, distro matrix scans every exported container with `--root` | `--root DIR`: offline scan of an unpacked image / rootfs, confined to the tree (RootFS: symlinks resolved inside the root, regular files only, nothing from the image executed) |
 | 0009-more-services | Shipped | service-crypto-configuration, quantum-risk-classification | `openspec/changes/archive/2026-12-03-0009-more-services/`, PR #6, CI green (unit + 13 distro jobs with service fixtures) | PostgreSQL, MySQL/MariaDB, DNSSEC (BIND, Knot, Unbound, resolved), Kubernetes (TLS, Go PQ default, etcd secret encryption), Kerberos KDC/keytabs, Postfix effective config. Dovecot/Exim/LDAP/Redis left for a follow-up |
 | 0010-fleet-scan | Deferred | host-platform-support, inventory-output | | Many hosts over SSH with merged CBOM; after 0006 |
+| 0011-more-services-2 | Planned | service-crypto-configuration, quantum-risk-classification | | Follow-up of 0009: Dovecot, Exim, OpenLDAP (slapd, ldap.conf), Redis, MongoDB effective TLS/auth configuration |
+| 0012-starttls-probing | Planned | runtime-crypto-probing | | From 0009 out of scope: loopback STARTTLS handshakes (SMTP, IMAP, POP3, LDAP, PostgreSQL, MySQL); still local-only, off with `--no-probe` |
+| 0013-oci-image-input | Planned | host-platform-support | | From 0008 out of scope: scan an OCI layout or `docker/podman save` tarball directly (layers + whiteouts unpacked into the private temp dir, then the `--root` path) |
