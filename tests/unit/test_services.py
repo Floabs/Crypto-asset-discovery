@@ -213,7 +213,7 @@ def test_bind_key_files_never_read_private(ctx, tmp_path, monkeypatch):
       "old.example. IN DNSKEY 256 3 5 %s\n" % rsa_dnskey(1024))
     read = []
     orig = services._read
-    monkeypatch.setattr(services, "_read", lambda p: read.append(p) or orig(p))
+    monkeypatch.setattr(services, "_read", lambda root, p, **kw: read.append(p) or orig(root, p, **kw))
     services.scan_bind(ctx, str(tmp_path))
     assert not any(p.endswith(".private") for p in read)
     ksk = one(ctx, "DNSSEC-Schluessel example.com KSK")

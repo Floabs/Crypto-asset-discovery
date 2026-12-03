@@ -68,7 +68,7 @@ def test_rpm_backend_uses_single_query(tmp_path):
     assert db.backend == "rpm"
     assert db.owner("/usr/lib64/libssl.so.3") == "openssl-libs"
     assert db.version("openssl") == "3.2.2-9.el9"
-    assert len(calls) == 2 and all("--root" in c for c in calls)
+    assert len(calls) == 2 and all("--dbpath" in c and "--root" not in c for c in calls)
     assert db.purl("openssl-libs", "rocky", "x86_64") == \
         "pkg:rpm/rocky/openssl-libs@3.2.2-9.el9?arch=x86_64&distro=rocky"
 

@@ -2,7 +2,6 @@
 Kerberos, Samba, Kernel-Crypto-API. Ausserdem: Index "welche Konfig referenziert welche Datei"
 fuer die Zuordnung von Schluesseln/Zertifikaten zu Programmen.
 """
-import glob
 import os
 import re
 
@@ -35,14 +34,15 @@ def service_of(cfg):
 def build_path_refs(ctx, roots=("/etc",)):
     """Welche Konfigurationsdatei verweist auf welchen Schluessel-/Zertifikatspfad?"""
     refs = {}
+    fs = ctx.fs
     for root in roots:
-        for dp, dns, fns in os.walk(root):
+        for dp, dns, fns in fs.walk(root):
             for fn in fns:
                 p = os.path.join(dp, fn)
                 try:
-                    if os.path.islink(p) or os.path.getsize(p) > 512 * 1024:
+                    if fs.islink(p) or fs.getsize(p) > 512 * 1024:
                         continue
-                    with open(p, "rb") as f:
+                    with fs.open(p, "rb") as f:
                         data = f.read()
                 except OSError:
                     continue
@@ -93,6 +93,8 @@ def _proto(ctx, name, *, protocol, path=None, kex=(), auth=(), ciphers=(), macs=
 
 # ----------------------------------------------------------------------------- SSH
 def scan_ssh(ctx):
+    if not ctx.live:
+        return scan_ssh_files(ctx)
     if ctx.have("sshd") or os.path.exists("/usr/sbin/sshd"):
         sshd = "sshd" if ctx.have("sshd") else "/usr/sbin/sshd"
         o = ctx.run([sshd, "-T"], raw="configs/sshd-T.txt")
@@ -127,12 +129,40 @@ def scan_ssh(ctx):
                    ciphers=conf.get("ciphers", []), macs=conf.get("macs", []))
 
 
-def parse_sshd_config(path, conf=None):
+def scan_ssh_files(ctx):
+    """Image-Modus: sshd/ssh werden nicht ausgefuehrt, nur explizite Werte aus den Konfigurationsdateien (0008)."""
+    fs = ctx.fs
+    lst = lambda conf, k: [x for v in conf.get(k, []) for x in v.split(",") if x]
+    for role, path, name, svc in (("server", "/etc/ssh/sshd_config", "OpenSSH-Server (sshd)", "sshd"),
+                                  ("client", "/etc/ssh/ssh_config", "OpenSSH-Client (ssh)", "ssh")):
+        if not fs.isfile(path):
+            continue
+        conf = parse_sshd_config(path, fs=fs, stop_at=("match",) if role == "server" else ("match", "host"))
+        txt = fs.read_text(path)
+        if txt is not None:
+            ctx.save_raw("configs/" + path.strip("/").replace("/", "_"), txt)
+        extra = {"source": "%s (nur explizite Werte, Image)" % path}
+        if role == "server":
+            extra.update({"hostkeys": conf.get("hostkey", []), "port": conf.get("port", []),
+                          "listenaddress": conf.get("listenaddress", []),
+                          "pubkeyacceptedalgorithms": lst(conf, "pubkeyacceptedalgorithms")})
+        a = _proto(ctx, name, protocol="ssh", path=path, service=svc, kex=lst(conf, "kexalgorithms"),
+                   auth=lst(conf, "hostkeyalgorithms") or lst(conf, "pubkeyacceptedalgorithms"),
+                   ciphers=lst(conf, "ciphers"), macs=lst(conf, "macs"), extra=extra)
+        if a is not None and not conf.get("kexalgorithms"):
+            a["flags"] = a.get("flags", []) + ["KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version"]
+        ctx.note("Image-Scan: %s nicht ausgefuehrt - OpenSSH-Standardwerte nicht aufgeloest, nur explizite Werte aus %s"
+                 % ("sshd -T" if role == "server" else "ssh -G", path))
+
+
+def parse_sshd_config(path, conf=None, fs=None, stop_at=("match",), depth=0):
     conf = conf if conf is not None else {}
-    try:
-        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    except OSError:
+    if fs is None:
+        from ..core import _HOST_FS as fs
+    txt = fs.read_text(path) if depth <= 16 else None
+    if txt is None:
         return conf
+    lines = txt.splitlines()
     for line in lines:
         line = line.split("#", 1)[0].strip()
         if not line:
@@ -142,9 +172,10 @@ def parse_sshd_config(path, conf=None):
             continue
         k = p[0].lower()
         if k == "include":
-            for inc in sorted(glob.glob(p[1] if p[1].startswith("/") else "/etc/ssh/" + p[1])):
-                parse_sshd_config(inc, conf)
-        elif k == "match":
+            for pat in p[1].split():
+                for inc in fs.glob(pat if pat.startswith("/") else "/etc/ssh/" + pat):
+                    parse_sshd_config(inc, conf, fs, stop_at, depth + 1)
+        elif k in stop_at:
             break
         elif k not in conf or k == "hostkey":
             conf.setdefault(k, []).append(p[1])
@@ -154,11 +185,16 @@ def parse_sshd_config(path, conf=None):
 # ---------------------------------------------------------------- TLS-Dienste
 def scan_tls_configs(ctx):
     # OpenSSL-Systemkonfiguration
-    d = ctx.run(["openssl", "version", "-d"], record=True)
-    m = re.search(r'OPENSSLDIR: "([^"]+)"', d)
-    cnf = os.path.join(m.group(1) if m else "/usr/lib/ssl", "openssl.cnf")
-    if os.path.exists(cnf):
-        txt = open(cnf, errors="replace").read()
+    fs = ctx.fs
+    if ctx.live:
+        d = ctx.run(["openssl", "version", "-d"], record=True)
+        m = re.search(r'OPENSSLDIR: "([^"]+)"', d)
+        cnf = os.path.join(m.group(1) if m else "/usr/lib/ssl", "openssl.cnf")
+    else:   # OPENSSLDIR of the image's OpenSSL per family (Debian, RHEL/SUSE, Arch/Alpine)
+        cnf = next((c for c in ("/usr/lib/ssl/openssl.cnf", "/etc/ssl/openssl.cnf", "/etc/pki/tls/openssl.cnf",
+                                "/usr/local/ssl/openssl.cnf") if fs.isfile(c)), "")
+    txt = fs.read_text(cnf) if cnf else None
+    if txt is not None:
         ctx.save_raw("configs/openssl.cnf", txt)
         vals = {k: v.strip() for k, v in re.findall(r"(?im)^\s*(MinProtocol|CipherString|Ciphersuites|Groups|"
                                                      r"Curves|SignatureAlgorithms)\s*=\s*(.+)$", txt)}
@@ -167,35 +203,51 @@ def scan_tls_configs(ctx):
         _proto(ctx, "OpenSSL-Systemrichtlinie", protocol="tls", path=cnf, service="alle OpenSSL-Anwendungen",
                kex=[g for g in groups if g], extra=dict(vals, providers=prov))
     for p in ("/etc/gnutls/config", "/etc/crypto-policies/config"):
-        if os.path.exists(p):
-            ctx.save_raw("configs/" + p.strip("/").replace("/", "_"), open(p, errors="replace").read())
-    if ctx.have("update-crypto-policies"):
+        t = fs.read_text(p)
+        if t is not None:
+            ctx.save_raw("configs/" + p.strip("/").replace("/", "_"), t)
+            pol = [ln.strip() for ln in t.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+            if p == "/etc/crypto-policies/config" and not ctx.live and pol:
+                ctx.inv.system["crypto_policy"] = pol[0]
+    if ctx.live and ctx.have("update-crypto-policies"):
         pol = ctx.run(["update-crypto-policies", "--show"], raw="configs/crypto-policies.txt").strip()
         ctx.inv.system["crypto_policy"] = pol
 
     # nginx
-    if ctx.have("nginx"):
+    nginx_rx = (r"ssl_protocols\s+([^;]+);", r"ssl_ciphers\s+([^;]+);",
+                r"ssl_(?:ecdh_curve|conf_command\s+Groups)\s+([^;]+);", r"ssl_certificate\s+([^;]+);")
+    if ctx.live and ctx.have("nginx"):
         o = ctx.run(["nginx", "-T"], raw="configs/nginx-T.txt")
-        _webserver_blocks(ctx, "nginx", o, r"ssl_protocols\s+([^;]+);", r"ssl_ciphers\s+([^;]+);",
-                          r"ssl_(?:ecdh_curve|conf_command\s+Groups)\s+([^;]+);", r"ssl_certificate\s+([^;]+);")
+        _webserver_blocks(ctx, "nginx", o, *nginx_rx)
+    elif not ctx.live:
+        txt = _concat(fs, ["/etc/nginx/nginx.conf"] + fs.glob("/etc/nginx/conf.d/*.conf") +
+                      fs.glob("/etc/nginx/sites-enabled/*") + fs.glob("/etc/nginx/http.d/*.conf") +
+                      fs.glob("/etc/nginx/default.d/*.conf"))
+        if txt:
+            ctx.save_raw("configs/nginx-files.txt", txt)
+            _webserver_blocks(ctx, "nginx", txt, *nginx_rx)
     # Apache
-    files = glob.glob("/etc/apache2/**/*.conf", recursive=True) + glob.glob("/etc/httpd/**/*.conf", recursive=True)
+    files = fs.glob("/etc/apache2/**/*.conf", recursive=True) + fs.glob("/etc/httpd/**/*.conf", recursive=True)
     if files:
-        txt = "\n".join("# %s\n%s" % (f, open(f, errors="replace").read()) for f in files if os.path.isfile(f))
+        txt = _concat(fs, files)
         ctx.save_raw("configs/apache.txt", txt)
         _webserver_blocks(ctx, "Apache httpd", txt, r"(?im)^\s*SSLProtocol\s+(.+)$", r"(?im)^\s*SSLCipherSuite\s+(.+)$",
                           r"(?im)^\s*SSLOpenSSLConfCmd\s+(?:Curves|Groups)\s+(.+)$", r"(?im)^\s*SSLCertificateFile\s+(\S+)")
     # Postfix / Dovecot / HAProxy
-    scan_postfix(ctx)
-    if ctx.have("doveconf"):
+    scan_postfix(ctx, ctx.fs.root, ctx.live)
+    o = None
+    if ctx.live and ctx.have("doveconf"):
         o = ctx.run(["doveconf", "-n"], raw="configs/doveconf-n.txt")
+    elif not ctx.live:
+        o = _concat(fs, ["/etc/dovecot/dovecot.conf"] + fs.glob("/etc/dovecot/conf.d/*.conf"))
+    if o:
         v = dict(re.findall(r"^\s*(ssl\w*)\s*=\s*(.*)$", o, re.M))
         if v:
             _proto(ctx, "Dovecot IMAP/POP3-TLS", protocol="tls", path="/etc/dovecot", service="Dovecot",
                    kex=re.split(r"[:,]", v.get("ssl_curve_list", "")), suites=re.split(r"[:]", v.get("ssl_cipher_list", "")),
                    extra=v)
-    if os.path.exists("/etc/haproxy/haproxy.cfg"):
-        txt = open("/etc/haproxy/haproxy.cfg", errors="replace").read()
+    txt = fs.read_text("/etc/haproxy/haproxy.cfg")
+    if txt is not None:
         ctx.save_raw("configs/haproxy.cfg", txt)
         _webserver_blocks(ctx, "HAProxy", txt, r"ssl-min-ver\s+(\S+)", r"ssl-default-bind-ciphers\s+(\S+)",
                           r"(?:ssl-default-bind-curves|curves)\s+(\S+)", r"\bcrt\s+(\S+)")
@@ -245,7 +297,9 @@ def parse_main_cf(text):
 def scan_postfix(ctx, root="/", live=None):
     """Postfix-TLS mit effektiven Werten (inkl. Standardwerten); ohne postconf aus main.cf."""
     live = (os.path.abspath(root) == "/") if live is None else live
-    main_cf = os.path.join(root, "etc/postfix/main.cf")
+    from ..rootfs import RootFS
+    fs = RootFS(root)
+    main_cf = "/etc/postfix/main.cf"
     if live and ctx.have("postconf"):
         from .services import redact
         ctx.save_raw("configs/postconf-n.txt", redact(ctx.run(["postconf", "-n"])))
@@ -254,9 +308,9 @@ def scan_postfix(ctx, root="/", live=None):
         source = "postconf (effektiv)"
         if not v:
             return
-    elif os.path.isfile(main_cf):
-        from .services import read_regular, redact
-        txt = read_regular(main_cf)
+    elif fs.isfile(main_cf):
+        from .services import MAX_READ, redact
+        txt = fs.read_text(main_cf, limit=MAX_READ)
         if txt is None:
             return
         ctx.save_raw("configs/postfix-main.cf", redact(txt))
@@ -298,7 +352,7 @@ def _webserver_blocks(ctx, name, text, rx_proto, rx_ciph, rx_groups, rx_cert):
         return
     # Ciphersuite-Strings sind oft Makros (HIGH:!aNULL) -> ueber openssl aufloesen
     resolved = []
-    if ciphers and ctx.have("openssl"):
+    if ciphers and ctx.live and ctx.have("openssl"):
         spec = ":".join(ciphers)
         resolved = [l.split()[0] for l in ctx.run(["openssl", "ciphers", "-v", spec], record=True).splitlines()
                     if l.strip() and not l.startswith("Error")]
@@ -309,10 +363,10 @@ def _webserver_blocks(ctx, name, text, rx_proto, rx_ciph, rx_groups, rx_cert):
 
 # ------------------------------------------------------------------------ VPN
 def scan_vpn(ctx):
-    for f in glob.glob("/etc/openvpn/**/*.conf", recursive=True) + glob.glob("/etc/openvpn/**/*.ovpn", recursive=True):
-        try:
-            txt = open(f, errors="replace").read()
-        except OSError:
+    fs = ctx.fs
+    for f in fs.glob("/etc/openvpn/**/*.conf", recursive=True) + fs.glob("/etc/openvpn/**/*.ovpn", recursive=True):
+        txt = fs.read_text(f)
+        if txt is None:
             continue
         txt = re.sub(r"<(key|tls-auth|tls-crypt|secret)>.*?</\1>", "<\\1>[entfernt]</\\1>", txt, flags=re.S)
         ctx.save_raw("configs/openvpn_" + os.path.basename(f), txt)
@@ -322,10 +376,9 @@ def scan_vpn(ctx):
                kex=(g("ecdh-curve") or ["ECDH"]) + (["DH"] if g("dh") and g("dh")[0] != "none" else []),
                ciphers=ciphers or ["BF-CBC (Default < 2.4)"], macs=g("auth"), suites=g("tls-cipher"),
                extra={"tls-version-min": g("tls-version-min"), "tls-crypt": bool(re.search(r"tls-crypt", txt))})
-    for f in glob.glob("/etc/wireguard/*.conf"):
-        try:
-            txt = open(f, errors="replace").read()
-        except OSError:
+    for f in fs.glob("/etc/wireguard/*.conf"):
+        txt = fs.read_text(f)
+        if txt is None:
             ctx.note("WireGuard-Konfiguration %s nicht lesbar (Root noetig)" % f)
             continue
         psk = bool(re.search(r"(?im)^\s*PresharedKey\s*=", txt))
@@ -335,11 +388,10 @@ def scan_vpn(ctx):
         if a and psk:
             a["flags"] = ["PresharedKey gesetzt: symmetrische PSK-Schicht schuetzt vor Harvest-now-decrypt-later"]
             a["kex_status"] = "hybrid"
-    ipsec = [p for p in ["/etc/ipsec.conf"] + glob.glob("/etc/swanctl/**/*.conf", recursive=True) if os.path.isfile(p)]
+    ipsec = [p for p in ["/etc/ipsec.conf"] + fs.glob("/etc/swanctl/**/*.conf", recursive=True) if fs.isfile(p)]
     for f in ipsec:
-        try:
-            txt = open(f, errors="replace").read()
-        except OSError:
+        txt = fs.read_text(f)
+        if txt is None:
             continue
         props = re.findall(r"(?im)^\s*(?:ike|esp|proposals|esp_proposals)\s*=\s*(\S+)", txt)
         toks = [t for p in props for prop in p.split(",") for t in prop.strip("!").split("-") if t]
@@ -352,7 +404,7 @@ def scan_vpn(ctx):
 
 # ------------------------------------------------------- Plattenverschluesselung
 def scan_disk(ctx):
-    if not ctx.have("lsblk"):
+    if not ctx.live or not ctx.have("lsblk"):     # block devices belong to the host, never to an image
         return
     o = ctx.run(["lsblk", "-nrpo", "NAME,FSTYPE"], raw="configs/lsblk.txt")
     for line in o.splitlines():
@@ -374,10 +426,12 @@ def scan_disk(ctx):
 
 # -------------------------------------------------------- Passwoerter/Kerberos
 def scan_auth(ctx):
-    if os.access("/etc/shadow", os.R_OK):
+    fs = ctx.fs
+    shadow = fs.read_text("/etc/shadow") if fs.readable("/etc/shadow") else None
+    if shadow is not None:
         ctx.cmdlog.write("$ python: Hash-Praefixe in /etc/shadow zaehlen (keine Hashes ausgeben)\n")
         counts = {}
-        for line in open("/etc/shadow", errors="replace"):
+        for line in shadow.splitlines():
             f = line.split(":")
             if len(f) > 1 and f[1] and f[1][0] not in "!*":
                 m = re.match(r"\$(\w+)\$", f[1])
@@ -390,14 +444,15 @@ def scan_auth(ctx):
             ctx.inv.add("config", "Passwort-Hashes (/etc/shadow)", path="/etc/shadow", protocol="password-hash",
                         service="PAM/login", details=", ".join("%s: %d Konto(en)" % kv for kv in sorted(counts.items())),
                         status=worst([classify(a)["status"] for a in algs]) if algs else "unknown", algorithms=algs)
-    else:
+    elif ctx.live or fs.exists("/etc/shadow"):
         ctx.note("/etc/shadow nicht lesbar - Passwort-Hash-Verfahren nicht erfasst (sudo verwenden)")
-    if os.path.exists("/etc/login.defs"):
-        m = re.search(r"(?m)^\s*ENCRYPT_METHOD\s+(\S+)", open("/etc/login.defs", errors="replace").read())
+    txt = fs.read_text("/etc/login.defs")
+    if txt is not None:
+        m = re.search(r"(?m)^\s*ENCRYPT_METHOD\s+(\S+)", txt)
         if m:
             ctx.inv.system["login_defs_encrypt_method"] = m.group(1)
-    if os.path.exists("/etc/krb5.conf"):
-        txt = open("/etc/krb5.conf", errors="replace").read()
+    txt = fs.read_text("/etc/krb5.conf")
+    if txt is not None:
         ctx.save_raw("configs/krb5.conf", txt)
         enc = [e for m in re.findall(r"(?im)^\s*(?:permitted|default_tkt|default_tgs)_enctypes\s*=\s*(.+)$", txt)
                for e in m.split()]
@@ -409,8 +464,8 @@ def scan_auth(ctx):
                                                                     "; allow_weak_crypto=true!" if weak else ""),
                     status="broken" if weak else worst([classify(n)["status"] for n in names if classify(n)] or ["unknown"]),
                     algorithms=_algs(names))
-    if os.path.exists("/etc/samba/smb.conf"):
-        txt = open("/etc/samba/smb.conf", errors="replace").read()
+    txt = fs.read_text("/etc/samba/smb.conf")
+    if txt is not None:
         ctx.save_raw("configs/smb.conf", txt)
         ntlm = re.search(r"(?im)^\s*ntlm auth\s*=\s*(\S+)", txt)
         minp = re.search(r"(?im)^\s*server min protocol\s*=\s*(\S+)", txt)
@@ -423,6 +478,8 @@ def scan_auth(ctx):
 
 # ------------------------------------------------------------- Kernel / Boot
 def scan_kernel(ctx):
+    if not ctx.live:
+        return scan_kernel_files(ctx)
     if os.path.exists("/proc/crypto"):
         txt = open("/proc/crypto", errors="replace").read()
         ctx.save_raw("configs/proc-crypto.txt", txt)
@@ -436,23 +493,45 @@ def scan_kernel(ctx):
         for a in algs:
             ctx.inv.algo(a, where="Linux-Kernel (/proc/crypto)", source="library")
     rel = os.uname().release
-    cfg = "/boot/config-" + rel
-    if os.path.exists(cfg):
-        txt = open(cfg, errors="replace").read()
-        h = re.search(r"CONFIG_MODULE_SIG_HASH=\"(\w+)\"", txt)
-        if h:
-            ctx.inv.add("config", "Kernel-Modulsignatur", path=cfg, protocol="module-signing", service="Linux-Kernel",
-                        details="Hash %s, Modulsignatur-Schluessel i. d. R. RSA-4096 (Distribution)" % h.group(1),
-                        status="vulnerable", algorithms=[h.group(1), "RSA"])
+    _kernel_config(ctx, "/boot/config-" + rel)
     if ctx.have("mokutil"):
         ctx.inv.system["secure_boot"] = ctx.run(["mokutil", "--sb-state"], raw="configs/mokutil.txt").strip()
+
+
+def _kernel_config(ctx, cfg):
+    txt = ctx.fs.read_text(cfg)
+    if txt is None:
+        return
+    h = re.search(r"CONFIG_MODULE_SIG_HASH=\"(\w+)\"", txt)
+    if h:
+        ctx.inv.add("config", "Kernel-Modulsignatur", path=cfg, protocol="module-signing", service="Linux-Kernel",
+                    details="Hash %s, Modulsignatur-Schluessel i. d. R. RSA-4096 (Distribution)" % h.group(1),
+                    status="vulnerable", algorithms=[h.group(1), "RSA"])
+
+
+def scan_kernel_files(ctx):
+    """Image-Modus: kein laufender Kernel (/proc/crypto, uname), nur Kernel-Konfigurationen im Image (0008)."""
+    for cfg in ctx.fs.glob("/boot/config-*"):
+        _kernel_config(ctx, cfg)
+
+
+def _concat(fs, files):
+    """Mehrere Konfigurationsdateien (Image-Modus: ohne Daemon-Aufruf) als ein Text, mit Dateikopf."""
+    parts = []
+    for f in files:
+        t = fs.read_text(f) if fs.isfile(f) else None
+        if t is not None:
+            parts.append("# %s\n%s" % (f, t))
+    return "\n".join(parts)
 
 
 def scan_configs(ctx):
     from .services import scan_services
     ctx.log("[configs] Konfigurationen: SSH, TLS-Dienste, VPN, LUKS, Passwort-Hashes, Kerberos, Kernel, "
             "Datenbanken, DNSSEC, Kubernetes")
-    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel, scan_services):
+    services = lambda c: scan_services(c, c.fs.root, c.live)
+    services.__name__ = "scan_services"
+    for fn in (scan_ssh, scan_tls_configs, scan_vpn, scan_disk, scan_auth, scan_kernel, services):
         try:
             fn(ctx)
         except Exception as ex:   # ein fehlerhafter Teilscan darf den Rest nicht abbrechen

@@ -5,10 +5,8 @@ die den Systemzustand nicht veraendern. Geschrieben wird ausschliesslich in das
 Ausgabeverzeichnis und in ein privates Temp-Verzeichnis (wird am Ende geloescht).
 """
 import datetime
-import grp
 import hashlib
 import os
-import pwd
 import shlex
 import shutil
 import stat
@@ -16,10 +14,11 @@ import subprocess
 import tempfile
 
 from . import classify
+from .rootfs import RootFS
 
 
 class Context:
-    def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False):
+    def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False, root="/"):
         self.out = os.path.abspath(out_dir)
         self.raw = os.path.join(self.out, "raw")
         os.makedirs(self.raw, exist_ok=True)
@@ -30,6 +29,10 @@ class Context:
         self.cmdlog = open(os.path.join(self.out, "commands.log"), "w", encoding="utf-8")
         self.tmp = tempfile.mkdtemp(prefix="pqcinv-")
         os.chmod(self.tmp, 0o700)
+        # every file access of every scanner goes through fs; image mode (root != /) confines it to the
+        # scanned tree and never describes the host (openspec change 0008-container-image-scan)
+        self.fs = RootFS(root, exclude=(self.out, self.tmp))
+        self.live = self.fs.live
         self.started = datetime.datetime.now(datetime.timezone.utc)
         self.is_root = os.geteuid() == 0
         self.inv = Inventory()
@@ -98,7 +101,7 @@ class Context:
     def pkgdb(self):
         if self._pkgdb is None:
             from .pkgdb import PackageDB
-            self._pkgdb = PackageDB(runner=lambda cmd: self.run(cmd, timeout=600))
+            self._pkgdb = PackageDB(root=self.fs.root, runner=lambda cmd: self.run(cmd, timeout=600))
         return self._pkgdb
 
     def pkg_of(self, path):
@@ -111,23 +114,22 @@ def _glob(pattern):
     return glob.glob(pattern)
 
 
-def file_meta(path):
+def file_meta(path, fs=None):
+    """Owner, group, mode and mtime of a file (no content). ``fs``: RootFS of the scan (owner names from the
+    scanned tree in image mode); None means the host."""
+    fs = fs or _HOST_FS
     try:
-        st = os.lstat(path)
-    except OSError:
+        st = fs.lstat(path)
+    except (OSError, ValueError):
         return {}
-    try:
-        owner = pwd.getpwuid(st.st_uid).pw_name
-    except KeyError:
-        owner = str(st.st_uid)
-    try:
-        group = grp.getgrgid(st.st_gid).gr_name
-    except KeyError:
-        group = str(st.st_gid)
+    owner, group = fs.owner_names(st.st_uid, st.st_gid)
     return {"owner": owner, "group": group, "mode": stat.filemode(st.st_mode),
             "world_readable": bool(st.st_mode & stat.S_IROTH),
             "group_readable": bool(st.st_mode & stat.S_IRGRP),
             "mtime": datetime.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")}
+
+
+_HOST_FS = RootFS("/")
 
 
 class Inventory:

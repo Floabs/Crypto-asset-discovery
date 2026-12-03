@@ -315,7 +315,8 @@ def build_cbom(ctx):
                                                 "os:id": inv.system.get("os_id"),
                                                 "os:family": inv.system.get("os_family"),
                                                 "os:package-db": inv.system.get("package_db"),
-                                                "scan:root": str(ctx.is_root).lower()})},
+                                                "scan:root": str(ctx.is_root).lower(),
+                                                "pqcinv:scan-target": "host" if getattr(ctx, "live", True) else "rootfs"})},
             "properties": _props({"pqc:summary": json.dumps(summary(ctx))})},
         "components": comps,
         "dependencies": [{"ref": "host", "dependsOn": [c["bom-ref"] for c in comps if c["type"] in ("library", "application")]}] + deps,
@@ -368,6 +369,8 @@ def build_report(ctx, cbom_name):
     L.append(_t([("Host", sysi.get("hostname")), ("Betriebssystem", sysi.get("os_pretty")),
                  ("Kernel / Architektur", "%s / %s" % (sysi.get("kernel"), sysi.get("machine"))),
                  ("Scan-Zeitpunkt (UTC)", ctx.started.strftime("%Y-%m-%d %H:%M:%S")),
+                 ("Scan-Ziel", "laufender Host" if getattr(ctx, "live", True) else
+                  "entpacktes Image / Root-Dateisystem (offline, nicht ausgefuehrt)"),
                  ("Dauer", "%d s" % dur), ("Ausgefuehrt als", "root" if ctx.is_root else "Benutzer (eingeschraenkt)"),
                  ("Werkzeug", "pqc-inventory %s" % __version__), ("CBOM", "`%s` (CycloneDX 1.6)" % cbom_name),
                  ("OpenSSL", sysi.get("openssl_version", "-")), ("OpenSSH", sysi.get("openssh_version", "-")),

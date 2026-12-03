@@ -16,19 +16,57 @@ from .scanners import configs, keys, runtime, secrets, software
 MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
 
 
+ELF_MACHINE = {3: "i686", 8: "mips", 20: "ppc", 21: "ppc64", 22: "s390x", 40: "arm", 62: "x86_64",
+               183: "aarch64", 243: "riscv64", 258: "loongarch64"}
+DPKG_ARCH = {"x86_64": "amd64", "aarch64": "arm64", "i686": "i386", "arm": "armhf", "ppc64": "ppc64el",
+             "riscv64": "riscv64", "s390x": "s390x", "mips": "mips", "loongarch64": "loong64"}
+
+
+def image_machine(fs):
+    """Architecture of an image from the ELF header of a core binary (nothing is executed)."""
+    for p in ("/bin/sh", "/usr/bin/env", "/bin/busybox", "/usr/bin/bash"):
+        try:
+            with fs.open(p, "rb") as f:
+                h = f.read(20)
+        except (OSError, ValueError):
+            continue
+        if len(h) == 20 and h[:4] == b"\x7fELF":
+            m = int.from_bytes(h[18:20], "little" if h[5] == 1 else "big")
+            if m in ELF_MACHINE:
+                return ELF_MACHINE[m]
+    return ""
+
+
 def system_info(ctx):
     s = ctx.inv.system
-    s["hostname"] = socket.gethostname()
-    s["kernel"] = platform.release()
-    s["machine"] = platform.machine()
+    fs = ctx.fs
+    if ctx.live:
+        s["hostname"] = socket.gethostname()
+        s["kernel"] = platform.release()
+        s["machine"] = platform.machine()
+    else:
+        # an image has no running kernel; hostname and architecture come from its files (0008)
+        hn = (fs.read_text("/etc/hostname", limit=4096) or "").strip().splitlines()
+        s["hostname"] = hn[0].strip() if hn and hn[0].strip() else os.path.basename(fs.root.rstrip("/"))
+        s["kernel"] = "-"
+        s["machine"] = image_machine(fs) or "unbekannt"
+        s["scan_target"] = "rootfs"
     from .pkgdb import family_of, read_os_release
-    osr = read_os_release()
+    osr = read_os_release(fs)
     s["os_pretty"] = osr.get("PRETTY_NAME", platform.platform())
     s["os_id"] = osr.get("ID", "linux")
     s["os_family"] = family_of(osr)
     s["package_db"] = ctx.pkgdb.backend or "keine"
     arch = ""
-    if ctx.have("dpkg"):
+    if not ctx.live:
+        arch = (fs.read_text("/etc/apk/arch", limit=256) or "").strip() if ctx.pkgdb.backend == "apk" else ""
+        if not arch and ctx.pkgdb.backend == "dpkg":
+            arch = DPKG_ARCH.get(s["machine"], "")
+        arch = arch or (s["machine"] if s["machine"] != "unbekannt" else "")
+        if ctx.pkgdb.backend == "rpm" and not ctx.have("rpm"):
+            ctx.note("Image mit rpm-Datenbank, aber rpm ist auf dem scannenden Host nicht installiert - "
+                     "Paketzuordnung entfaellt")
+    elif ctx.have("dpkg"):
         arch = ctx.run(["dpkg", "--print-architecture"], record=False).strip()
     elif ctx.have("apk"):
         arch = ctx.run(["apk", "--print-arch"], record=False).strip()
@@ -53,6 +91,9 @@ def main(argv=None):
         description="Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und "
                     "stuft jede Fundstelle hinsichtlich Quantensicherheit ein. Read-only.")
     ap.add_argument("-o", "--out", default=None, help="Ausgabeverzeichnis (Standard: ./pqc-inventory-<host>-<datum>)")
+    ap.add_argument("--root", default="/", metavar="DIR",
+                    help="entpacktes Container-Image / Root-Dateisystem offline scannen (z. B. docker export | tar -x), "
+                         "ohne es auszufuehren; Pfade werden innerhalb von DIR aufgeloest (Standard: / = dieser Host)")
     ap.add_argument("-m", "--modules", default=",".join(MODULES),
                     help="Kommagetrennt: %s (Standard: alle)" % ",".join(MODULES))
     ap.add_argument("--skip", default="", help="Module auslassen, z. B. --skip secrets,binaries")
@@ -66,14 +107,24 @@ def main(argv=None):
     ap.add_argument("--secrets-tool", choices=["auto", "gitleaks", "builtin"], default="auto")
     ap.add_argument("--version", action="version", version="pqc-inventory " + __version__)
     args = ap.parse_args(argv)
+    if not os.path.isdir(args.root):
+        ap.error("--root %s ist kein Verzeichnis" % args.root)
+    image = os.path.realpath(args.root) != "/"
 
     mods = [m.strip() for m in args.modules.split(",") if m.strip()]
     mods = [m for m in mods if m not in args.skip.split(",")]
-    host = socket.gethostname()
+    host = os.path.basename(os.path.abspath(args.root).rstrip("/")) or "rootfs" if image else socket.gethostname()
     out = args.out or "pqc-inventory-%s-%s" % (host, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     split = lambda s: [p for p in s.split(",") if p] if s else None
-    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not args.no_probe)
-    if not ctx.is_root:
+    ctx = Context(out, roots=None, max_file_mb=args.max_file_mb, probe_network=not (args.no_probe or image),
+                  root=args.root)
+    if image:
+        ctx.note("Image-Scan von %s: offline, nichts aus dem Image wird ausgefuehrt; Pfade sind Pfade im Image, "
+                 "Symlinks werden innerhalb des Images aufgeloest" % ctx.fs.root)
+        if not ctx.is_root:
+            ctx.note("Nicht als root gestartet: Dateien im Image, die nur root lesen darf (z. B. /etc/shadow, "
+                     "private Schluessel), sind ggf. nicht sichtbar")
+    elif not ctx.is_root:
         ctx.note("Nicht als root gestartet: /etc/shadow, fremde Home-Verzeichnisse, private Schluessel anderer "
                  "Benutzer und 'sshd -T' sind nicht vollstaendig sichtbar. Empfehlung: sudo pqc-inventory")
     t0 = time.time()
@@ -111,7 +162,8 @@ def main(argv=None):
     write_csv(ctx, os.path.join(ctx.out, "findings.csv"))
     s = summary(ctx)
     with open(os.path.join(ctx.out, "summary.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(s, host=host, seconds=round(time.time() - t0)), f, indent=2, ensure_ascii=False)
+        json.dump(dict(s, host=ctx.inv.system.get("hostname", host), seconds=round(time.time() - t0)), f,
+                  indent=2, ensure_ascii=False)
     ctx.cleanup()
     print("\nFertig in %d s: %d Fundstellen, %d Verfahren, %d Bibliotheken" % (time.time() - t0, s["assets"],
                                                                               s["algorithms"], s["libraries"]))

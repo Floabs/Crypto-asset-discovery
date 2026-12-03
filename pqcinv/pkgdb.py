@@ -7,12 +7,13 @@ Supported package databases (read-only, no package manager is ever invoked to ch
   apk    Alpine                                    /lib/apk/db/installed
 
 Every backend yields the same two maps: file path -> package, package -> version.
-`root` allows tests to point the parsers at a fixture tree.
+`root` points the parsers at an unpacked image or fixture tree; every file is read through a confining
+RootFS (openspec change 0008), so symlinks in the tree never lead to the host's package database.
 """
-import glob
-import os
 import re
 import subprocess
+
+from .rootfs import RootFS
 
 FAMILIES = {
     "debian": ("debian", "ubuntu", "kali", "parrot", "linuxmint", "raspbian", "pop", "elementary", "devuan"),
@@ -25,12 +26,11 @@ PURL_TYPE = {"dpkg": "deb", "rpm": "rpm", "pacman": "alpm", "apk": "apk"}
 
 
 def read_os_release(root="/"):
-    for p in ("etc/os-release", "usr/lib/os-release"):
-        try:
-            with open(os.path.join(root, p), encoding="utf-8", errors="replace") as f:
-                return dict(re.findall(r'^([A-Z_]+)="?([^"\n]*)"?$', f.read(), re.M))
-        except OSError:
-            continue
+    fs = root if isinstance(root, RootFS) else RootFS(root)
+    for p in ("/etc/os-release", "/usr/lib/os-release"):
+        txt = fs.read_text(p, limit=256 * 1024)
+        if txt is not None:
+            return dict(re.findall(r'^([A-Z_]+)="?([^"\n]*)"?$', txt, re.M))
     return {}
 
 
@@ -43,24 +43,29 @@ def family_of(osr):
     return "unknown"
 
 
+RPMDB_DIRS = ("/usr/lib/sysimage/rpm", "/var/lib/rpm")
+
+
 def detect_backend(root="/"):
     """Package database actually present (more reliable than os-release on derivatives)."""
-    j = lambda p: os.path.join(root, p)
-    if os.path.isdir(j("var/lib/dpkg/info")):
+    fs = root if isinstance(root, RootFS) else RootFS(root)
+    if fs.isdir("/var/lib/dpkg/info"):
         return "dpkg"
-    if os.path.isdir(j("var/lib/pacman/local")):
+    if fs.isdir("/var/lib/pacman/local"):
         return "pacman"
-    if os.path.isfile(j("lib/apk/db/installed")):
+    if fs.isfile("/lib/apk/db/installed"):
         return "apk"
-    if os.path.isdir(j("var/lib/rpm")) or os.path.isdir(j("usr/lib/sysimage/rpm")):
+    if any(fs.isdir(d) for d in RPMDB_DIRS):
         return "rpm"
     return None
 
 
 class PackageDB:
     def __init__(self, root="/", backend=None, runner=None):
-        self.root = root
-        self.backend = backend or detect_backend(root)
+        self.fs = root if isinstance(root, RootFS) else RootFS(root)
+        self.root = self.fs.root
+        self.backend = backend or detect_backend(self.fs)
+
         self.runner = runner            # callable(cmd) -> stdout, for logging via Context.run
         self._files = None
         self._versions = None
@@ -84,49 +89,61 @@ class PackageDB:
         except (OSError, subprocess.SubprocessError):
             return ""
 
+    def _lines(self, path):
+        txt = self.fs.read_text(path)
+        return txt.splitlines() if txt is not None else []
+
     def _load_dpkg(self):
-        for lst in glob.glob(os.path.join(self.root, "var/lib/dpkg/info/*.list")):
-            pkg = os.path.basename(lst)[:-5].split(":")[0]
-            try:
-                with open(lst, encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        self._files[line.rstrip("\n")] = pkg
-            except OSError:
-                pass
-        status = os.path.join(self.root, "var/lib/dpkg/status")
+        fs = self.fs
         try:
-            with open(status, encoding="utf-8", errors="replace") as f:
-                for block in f.read().split("\n\n"):
-                    p = re.search(r"^Package: (\S+)", block, re.M)
-                    v = re.search(r"^Version: (\S+)", block, re.M)
-                    s = re.search(r"^Status: .* installed$", block, re.M)
-                    if p and v and s:
-                        self._versions[p.group(1)] = v.group(1)
+            names = sorted(n for n in fs.listdir("/var/lib/dpkg/info") if n.endswith(".list"))
         except OSError:
-            pass
+            names = []
+        for n in names:
+            pkg = n[:-5].split(":")[0]
+            for line in self._lines("/var/lib/dpkg/info/" + n):
+                self._files[line] = pkg
+        for block in (fs.read_text("/var/lib/dpkg/status") or "").split("\n\n"):
+            p = re.search(r"^Package: (\S+)", block, re.M)
+            v = re.search(r"^Version: (\S+)", block, re.M)
+            st = re.search(r"^Status: .* installed$", block, re.M)
+            if p and v and st:
+                self._versions[p.group(1)] = v.group(1)
+
+    def _rpm_args(self):
+        if self.fs.live:
+            return []
+        # --dbpath on the confined database directory, never --root: rpm would follow the tree's symlinks
+        for d in RPMDB_DIRS:
+            hp = self.fs.resolve(d)
+            if hp and self.fs.isdir(d):
+                return ["--dbpath", hp]
+        return None
 
     def _load_rpm(self):
-        args = ["rpm", "-qa", "--qf", "[%{FILENAMES}\\t%{=NAME}\\n]"]
-        if self.root != "/":
-            args[1:1] = ["--root", self.root]
-        for line in self._run(args).splitlines():
+        extra = self._rpm_args()
+        if extra is None:
+            return
+        out = self._run(["rpm"] + extra + ["-qa", "--qf", "[%{FILENAMES}\\t%{=NAME}\\n]"])
+        for line in out.splitlines():
             path, _, name = line.rpartition("\t")
             if path:
                 self._files[path] = name
-        args = ["rpm", "-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n"]
-        if self.root != "/":
-            args[1:1] = ["--root", self.root]
-        for line in self._run(args).splitlines():
+        for line in self._run(["rpm"] + extra + ["-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n"]).splitlines():
             name, _, ver = line.partition("\t")
             if name:
                 self._versions[name] = ver
 
     def _load_pacman(self):
-        for d in glob.glob(os.path.join(self.root, "var/lib/pacman/local/*/")):
-            try:
-                desc = open(os.path.join(d, "desc"), encoding="utf-8", errors="replace").read()
-                files = open(os.path.join(d, "files"), encoding="utf-8", errors="replace").read()
-            except OSError:
+        fs = self.fs
+        try:
+            dirs = sorted(fs.listdir("/var/lib/pacman/local"))
+        except OSError:
+            dirs = []
+        for d in dirs:
+            base = "/var/lib/pacman/local/" + d
+            desc, files = fs.read_text(base + "/desc"), fs.read_text(base + "/files")
+            if desc is None or files is None:
                 continue
             name = re.search(r"%NAME%\n(.+)", desc)
             ver = re.search(r"%VERSION%\n(.+)", desc)
@@ -140,9 +157,8 @@ class PackageDB:
                     self._files["/" + rel] = name
 
     def _load_apk(self):
-        try:
-            data = open(os.path.join(self.root, "lib/apk/db/installed"), encoding="utf-8", errors="replace").read()
-        except OSError:
+        data = self.fs.read_text("/lib/apk/db/installed")
+        if data is None:
             return
         for block in data.split("\n\n"):
             name = ver = d = None
@@ -164,7 +180,7 @@ class PackageDB:
         self._load()
         p = self._files.get(path)
         if p is None:
-            real = os.path.realpath(path)
+            real = self.fs.realpath(path)
             p = self._files.get(real)
             # usrmerge: /lib -> /usr/lib, /bin -> /usr/bin (Debian, Fedora, Arch)
             if p is None and real.startswith("/usr/"):
