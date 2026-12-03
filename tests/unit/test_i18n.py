@@ -183,7 +183,7 @@ def user_facing_literals():
                     name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
                     if name in ("note", "log", "tr") and n.args:
                         hits += _tmpl(n.args[0])
-                    if name == "t" and n.args and f in ("output.py", "cli.py", "sarif.py", "html_report.py"):
+                    if name == "t" and n.args and f in ("output.py", "cli.py", "sarif.py", "html_report.py", "merge.py"):
                         ui_hits += _tmpl(n.args[0])
                     if name in ("_add_flags", "_set_broken") and len(n.args) >= 2:
                         hits += _tmpl(n.args[1])

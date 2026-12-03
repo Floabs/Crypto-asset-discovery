@@ -163,6 +163,33 @@ Fundstelle mit P1/P2. Exit-Code `0` = keine Regression, `1` = Regression (z. B. 
 Eingabefehler. Unterschiedliche Hosts, Rechte (root/kein root), Werkzeugversionen oder vertauschte Reihenfolge
 werden als Einschränkung im Bericht genannt.
 
+## Mehrere Hosts zusammenführen
+
+```bash
+pqc-inventory merge scans/                       # alle Unterverzeichnisse mit cbom.cdx.json (z. B. scans/web01, scans/db01)
+pqc-inventory merge web01/ db01/ app.cdx.json -o flotte/ --name produktion --lang en
+```
+
+Führt fertige Scans vieler Hosts offline zu einer Flotte zusammen; gescannt wird dabei nichts (die Scans selbst
+laufen wie gewohnt auf jedem Host, Sammeln per SSH ist eine eigene Roadmap-Zeile). Ein `SCAN` ist ein
+Scan-Ausgabeverzeichnis, eine `cbom.cdx.json` von pqc-inventory oder ein Verzeichnis, dessen direkte
+Unterverzeichnisse Scans sind. Ergebnis in `-o DIR` (Standard `./pqc-inventory-fleet-<datum>`):
+
+- `cbom.cdx.json`: eine CycloneDX-1.6-CBOM der Flotte. Jeder Host ist eine `operating-system`-Komponente
+  (`host:<name>`), die per `dependencies` auf alles zeigt, was auf ihm gefunden wurde. Gleiche Komponenten (gleiche
+  `bom-ref`, gleicher Inhalt) erscheinen einmal mit `pqc:hosts`/`pqc:host_count`; Fundorte lauten `host:/pfad`.
+  Gleiche `bom-ref` mit anderem Inhalt (andere Einstellungen, andere Version, andere Priorität) bleibt je Variante
+  getrennt (`<bom-ref>@<host>`).
+- `report.md`: Hosts, **Prioritäten der Flotte** (nach Priorität, dann nach Zahl der betroffenen Hosts: eine
+  Maßnahme an einem gemeinsamen Zertifikat oder einer gemeinsamen sshd-Einstellung wirkt auf alle diese Hosts),
+  Verfahren und Bibliotheken über alle Hosts.
+- `summary.json`: sprachneutrale Kennzahlen je Host und für die Flotte.
+
+Gleiche Eingabe doppelt, mehrere Scans mit demselben Hostnamen (`name#2`), unterschiedliche Werkzeugversionen und
+Scans mit/ohne root werden als Einschränkung genannt. Die Reihenfolge der Argumente ändert nichts an der Ausgabe.
+Exit-Code `0` = keine P1-Fundstelle in der Flotte, `1` = mindestens eine, `2` = Aufruf- oder Eingabefehler (z. B.
+keine CBOM von pqc-inventory, bereits zusammengeführte Flotten-CBOM, Ausgabeverzeichnis = Eingabe).
+
 ## Optionen
 
 ```
