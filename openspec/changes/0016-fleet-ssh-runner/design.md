@@ -45,7 +45,8 @@ a P1 finding exists. `install.sh` installs the package under `/opt/pqc-inventory
    aborted (ssh killed, host failed) beyond `--max-output-mb` (default 512). Extraction reads the archive with
    `tarfile` and writes every member itself, never with `extract`/`extractall`: only regular files and directories,
    names relative, normalised, without `..` and control characters, at most 10 000 members, the sum of member sizes
-   within the same cap; files are created with `O_EXCL|O_NOFOLLOW` below a fresh `DIR/.<label>.partial/` directory.
+   within the same cap; files are created with `O_EXCL|O_NOFOLLOW` below a fresh `DIR/.<label>.partial/` directory, with the
+   permissions of a local scan output (0666/0777 minus the umask), so CI and other users read collected scans like local ones.
    Any violation fails that host and removes the partial directory; nothing is written outside DIR. Without a
    `cbom.cdx.json` the host fails. Only then is the partial directory renamed to `DIR/<label>/` (atomic on the same
    file system). Stale partial entries of the hosts in this run are removed at start.

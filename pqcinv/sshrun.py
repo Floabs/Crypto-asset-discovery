@@ -276,7 +276,7 @@ def extract(tarpath, dest, max_bytes):
     """tar-Datei eines Zielhosts sicher nach dest (neu) entpacken: nur regulaere Dateien und Verzeichnisse, Namen relativ
     ohne '..', hoechstens MAX_MEMBERS Eintraege und max_bytes Inhalt; jede Datei mit O_EXCL|O_NOFOLLOW selbst geschrieben
     (nie extract/extractall)."""
-    os.mkdir(dest, 0o700)
+    os.mkdir(dest, 0o777)            # Rechte wie eine lokale Scan-Ausgabe (umask)
     total = n = 0
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -288,7 +288,7 @@ def extract(tarpath, dest, max_bytes):
                 parts = _safe_rel(m.name)
                 if m.isdir():
                     if parts:
-                        os.makedirs(os.path.join(dest, *parts), 0o700, exist_ok=True)
+                        os.makedirs(os.path.join(dest, *parts), 0o777, exist_ok=True)
                     continue
                 if not m.isreg():
                     raise BadArchive("not a regular file: %s" % clean(m.name, 200))
@@ -298,9 +298,9 @@ def extract(tarpath, dest, max_bytes):
                 if total > max_bytes:
                     raise BadArchive("content larger than the limit")
                 parent = os.path.join(dest, *parts[:-1])
-                os.makedirs(parent, 0o700, exist_ok=True)
+                os.makedirs(parent, 0o777, exist_ok=True)
                 src = tf.extractfile(m)
-                fd = os.open(os.path.join(parent, parts[-1]), flags, 0o600)
+                fd = os.open(os.path.join(parent, parts[-1]), flags, 0o666)
                 with os.fdopen(fd, "wb") as fh:
                     left = m.size
                     while left > 0:

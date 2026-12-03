@@ -295,7 +295,10 @@ def test_extract_limits_and_good_archive(tmp_path, monkeypatch):
                                         ("./raw/sub/f.txt", "file", b"abc")])
     sshrun.extract(good, str(tmp_path / "g"), 10 ** 6)
     assert (tmp_path / "g" / "raw" / "sub" / "f.txt").read_bytes() == b"abc"
-    assert stat.S_IMODE(os.stat(str(tmp_path / "g")).st_mode) == 0o700
+    um = os.umask(0)
+    os.umask(um)
+    assert stat.S_IMODE(os.stat(str(tmp_path / "g")).st_mode) == 0o777 & ~um          # like a local scan output
+    assert stat.S_IMODE(os.stat(str(tmp_path / "g" / "raw" / "sub" / "f.txt")).st_mode) == 0o666 & ~um
     with pytest.raises(sshrun.BadArchive):
         sshrun.extract(_tar(tmp_path / "big.tar", [CB, ("./x", "file", b"y" * 2000)]), str(tmp_path / "b"), 1000)
     monkeypatch.setattr(sshrun, "MAX_MEMBERS", 3)
