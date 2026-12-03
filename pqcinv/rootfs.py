@@ -256,9 +256,24 @@ class RootFS:
             return
         prefix = top.rstrip("/") or "/"
         for dp, dns, fns in os.walk(start, followlinks=False):
-            self._prune(dp, dns)
             rel = os.path.relpath(dp, start)
-            yield (prefix if rel == "." else os.path.join(prefix, rel)), dns, fns
+            gdp = prefix if rel == "." else os.path.join(prefix, rel)
+            # os.walk classifies a symlink by following it on the HOST (absolute targets!): re-classify inside the
+            # root. Symlinked directories stay in dirnames (like os.walk) but are never descended (followlinks=False).
+            d2, f2 = [], []
+            for n in dns + fns:
+                try:
+                    st = os.lstat(os.path.join(dp, n))
+                except OSError:
+                    f2.append(n)
+                    continue
+                if stat.S_ISDIR(st.st_mode) or (stat.S_ISLNK(st.st_mode) and self.isdir(os.path.join(gdp, n))):
+                    d2.append(n)
+                else:
+                    f2.append(n)
+            dns[:], fns[:] = d2, f2
+            self._prune(dp, dns)
+            yield gdp, dns, fns
 
     def _prune(self, dp, dns):
         if self._exclude:

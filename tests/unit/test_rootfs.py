@@ -160,7 +160,8 @@ def test_walk_reports_guest_paths_and_skips_links(tree):
     (root / "usr" / "lib" / "host").symlink_to(str(outside))
     fs = RootFS(str(root))
     files = [os.path.join(dp, f) for dp, _, fns in fs.walk("/lib") for f in fns]
-    assert files == ["/lib/libfoo.so.1"]
+    # the link to the host dir does not exist inside the image: a (dangling) file entry, never a directory
+    assert sorted(files) == ["/lib/host", "/lib/libfoo.so.1"] and not fs.exists("/lib/host")
     seen = [dp for dp, _, _ in fs.walk("/")]
     assert all(not d.startswith(str(root)) for d in seen) and "/usr/lib/host" not in seen
 
@@ -183,7 +184,18 @@ def test_glob_in_root(tree):
     fs = RootFS(str(root))
     assert fs.glob("/etc/ssh/sshd_config.d/*.conf") == ["/etc/ssh/sshd_config.d/a.conf"]
     assert fs.glob("/etc/conf.d/*.conf") == ["/etc/conf.d/a.conf"]
-    assert fs.glob("/etc/**/*.conf", recursive=True) == ["/etc/ssh/sshd_config.d/a.conf"]
+    # like glob.glob: a symlinked directory matches one level (resolved inside the root), never the host's dir
+    assert fs.glob("/etc/**/*.conf", recursive=True) == ["/etc/conf.d/a.conf", "/etc/ssh/sshd_config.d/a.conf"]
+
+
+def test_walk_classifies_symlinks_inside_the_root(tree):
+    """os.walk would follow an absolute symlink on the host to decide dir vs file."""
+    root, outside = tree
+    (root / "etc" / "hostdir").symlink_to("/usr")             # host /usr exists, image /usr exists too
+    (root / "etc" / "nodir").symlink_to(str(outside))        # exists on the host, not in the image
+    fs = RootFS(str(root))
+    dp, dns, fns = next(fs.walk("/etc"))
+    assert "hostdir" in dns and "nodir" in fns and "nodir" not in dns
 
 
 def test_owner_names_from_image(tree):
