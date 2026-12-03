@@ -48,6 +48,7 @@ NEUTRAL = frozenset([
     "AES (S-Box)", "AES (inverse S-Box)", "Camellia (Sigma)", "ChaCha20/Salsa20 (sigma)", "DES (S-Box 1)",
     "ML-DSA/Dilithium (zetas)", "ML-KEM/Kyber (zetas)", "RSA PKCS#1 v1.5 (DigestInfo SHA-256)", "SHA-1 (IV)",
     "SHA-256 (K)", "SHA-512 (K)", "SM4 (S-Box)",
+    "sshd -T", "ssh -G",
 ])
 
 EN = {
@@ -347,7 +348,6 @@ EN = {
     "DNSSEC-Validierung (Unbound)": "DNSSEC validation (Unbound)",
     "DNSSEC-Validierung (systemd-resolved)": "DNSSEC validation (systemd-resolved)",
     "DNSSEC-Validierung aus: DNS-Antworten unauthentisiert": "DNSSEC validation off: DNS answers unauthenticated",
-    "Dateibaum-Scan": "file tree scan",
     " (Dateibaum-Scan)": " (file tree scan)",
     "KMS-Plugin %s%s: Schluesselverwaltung extern - Verfahren des KMS pruefen": "KMS plugin %s%s: external key management - check the KMS algorithms",
     "Kerberos-Keytab %s": "Kerberos keytab %s",
@@ -406,6 +406,31 @@ EN = {
     "supported_enctypes: %s; master_key_type: %s": "supported_enctypes: %s; master_key_type: %s",
     "tls_version erlaubt TLS 1.0/1.1: %s": "tls_version allows TLS 1.0/1.1: %s",
     "Kerberos KDC (%s)": "Kerberos KDC (%s)",
+    # ------------------------------------------------------------------ image / root filesystem scan (0008)
+    "Image-Scan von %s: offline, nichts aus dem Image wird ausgefuehrt; Pfade sind Pfade im Image, Symlinks werden "
+    "innerhalb des Images aufgeloest":
+        "Image scan of %s: offline, nothing from the image is executed; paths are paths inside the image, symlinks "
+        "are resolved inside the image",
+    "Image mit rpm-Datenbank, aber rpm ist auf dem scannenden Host nicht installiert - Paketzuordnung entfaellt":
+        "Image with an rpm database, but rpm is not installed on the scanning host - no package attribution",
+    "Nicht als root gestartet: Dateien im Image, die nur root lesen darf (z. B. /etc/shadow, private Schluessel), "
+    "sind ggf. nicht sichtbar":
+        "Not started as root: files in the image that only root may read (e.g. /etc/shadow, private keys) may not "
+        "be visible",
+    "KexAlgorithms aendert nur den OpenSSH-Standard (+/-/^): effektive Liste nicht aufgeloest":
+        "KexAlgorithms only modifies the OpenSSH default (+/-/^): effective list not resolved",
+    "KexAlgorithms nicht gesetzt: OpenSSH-Standard der installierten Version":
+        "KexAlgorithms not set: OpenSSH default of the installed version",
+    "Image-Scan: %s nicht ausgefuehrt - OpenSSH-Standardwerte nicht aufgeloest, nur explizite Werte aus %s":
+        "Image scan: %s not run - OpenSSH defaults not resolved, explicit values from %s only",
+    "%s (nur explizite Werte, Image)": "%s (explicit values only, image)",
+    "Image-Scan: Laufzeitpruefung (Prozesse, lauschende Dienste, Handshakes) entfaellt - das Image laeuft nicht":
+        "Image scan: runtime checks (processes, listening services, handshakes) do not apply - the image is not "
+        "running",
+    "Image-Scan: unterstuetzte Verfahren der Bibliotheken nur aus Symboltabellen (readelf); openssl list, ssh -Q, "
+    "gnutls-cli und gpg beschreiben den scannenden Host und entfallen":
+        "Image scan: algorithms supported by libraries taken from symbol tables only (readelf); openssl list, ssh -Q, "
+        "gnutls-cli and gpg describe the scanning host and are skipped",
 }
 
 # Fixed texts of the report and CLI themselves (headings, column names, sentences). Used only by ``Translator()``
@@ -556,6 +581,10 @@ UI = {
     "(`--no-probe` schaltet ab).":
         "- The scan is **read-only**; the only network access is optional handshakes against services listening on "
         "this host (`--no-probe` turns them off).",
+    "- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus dem Image "
+    "wird ausgefuehrt.":
+        "- The image scan (`--root`) is **read-only** and fully offline: no network access, nothing from the image is "
+        "executed.",
     "- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`.":
         "- Every executed command is in `commands.log`, raw outputs under `raw/`.",
     "- Eingesetzte Werkzeuge: %s": "- Tools used: %s",
@@ -615,6 +644,15 @@ UI = {
     "max. Dateigroesse fuer Schluessel/Secret-Suche (MB)": "max. file size for the key/secret search (MB)",
     "Sprache von report.md, CSV-Werten und Konsole (Standard: de); CBOM und summary.json sind sprachneutral":
         "language of report.md, CSV values and console (default: de); CBOM and summary.json are language-neutral",
+    "entpacktes Container-Image / Root-Dateisystem offline scannen (z. B. docker export | tar -x), ohne es "
+    "auszufuehren; Pfade werden innerhalb von DIR aufgeloest (Standard: / = dieser Host)":
+        "scan an unpacked container image / root file system offline (e.g. docker export | tar -x) without running "
+        "it; paths are resolved inside DIR (default: / = this host)",
+    "--root %s ist kein Verzeichnis": "--root %s is not a directory",
+    "Scan-Ziel": "Scan target",
+    "laufender Host": "running host",
+    "entpacktes Image / Root-Dateisystem (offline, nicht ausgefuehrt)":
+        "unpacked image / root file system (offline, not run)",
 
     # ------------------------------------------------------------------ findings.sarif (sarif.py)
     "Sonstiger Befund": "Other finding",

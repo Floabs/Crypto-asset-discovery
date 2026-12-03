@@ -147,6 +147,11 @@ def probe_ssh(ctx, svc, host):
 
 def scan_runtime(ctx):
     ctx.log("[runtime] Laufzeit: lauschende Dienste und Prozesse mit Krypto-Bibliotheken")
+    if not ctx.live:
+        # an image does not run: no processes, no ports; /proc and loopback belong to the scanning host (0008)
+        ctx.note("Image-Scan: Laufzeitpruefung (Prozesse, lauschende Dienste, Handshakes) entfaellt - "
+                 "das Image laeuft nicht")
+        return
     scan_processes(ctx)
     svcs = listening(ctx)
     ctx.inv.system["listening"] = svcs

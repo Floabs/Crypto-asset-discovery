@@ -142,6 +142,18 @@ def _occ(paths):
     return {"occurrences": [{"location": p} for p in sorted(set(paths))[:200]]} if paths else None
 
 
+# uname -m / ELF machine -> CycloneDX 1.6 implementationPlatform enum
+PLATFORM = {"x86_64": "x86_64", "amd64": "x86_64", "i386": "x86_32", "i686": "x86_32", "aarch64": "armv8-a",
+            "arm64": "armv8-a", "armv7l": "armv7-a", "arm": "armv7-a", "s390x": "s390x", "ppc64": "ppc64",
+            "ppc64le": "ppc64le"}
+
+
+def implementation_platform(machine):
+    if not machine or machine in ("unknown", "unbekannt", "-"):
+        return "unknown"
+    return PLATFORM.get(machine, "other")
+
+
 def build_cbom(ctx):
     inv = ctx.inv
     host = inv.system.get("hostname", "host")
@@ -152,7 +164,7 @@ def build_cbom(ctx):
     for name, a in sorted(inv.algorithms.items()):
         mode = next((m for m in MODES if name.lower().endswith("-" + m)), None)
         ap = {"primitive": a["primitive"], "executionEnvironment": "software-plain-ram",
-              "implementationPlatform": inv.system.get("machine", "unknown"), "certificationLevel": ["none"],
+              "implementationPlatform": implementation_platform(inv.system.get("machine")), "certificationLevel": ["none"],
               "cryptoFunctions": FUNC.get(a["primitive"], ["unknown"]), "nistQuantumSecurityLevel": a["nist_level"]}
         m = re.search(r"-(P\d{3}|secp256k1|brainpoolP\d+r1)$", name)
         if m:
@@ -316,7 +328,8 @@ def build_cbom(ctx):
                                                 "os:id": inv.system.get("os_id"),
                                                 "os:family": inv.system.get("os_family"),
                                                 "os:package-db": inv.system.get("package_db"),
-                                                "scan:root": str(ctx.is_root).lower()})},
+                                                "scan:root": str(ctx.is_root).lower(),
+                                                "pqcinv:scan-target": "host" if getattr(ctx, "live", True) else "rootfs"})},
             "properties": _props({"pqc:summary": json.dumps(summary(ctx))})},
         "components": comps,
         "dependencies": [{"ref": "host", "dependsOn": [c["bom-ref"] for c in comps if c["type"] in ("library", "application")]}] + deps,
@@ -401,6 +414,8 @@ def build_report(ctx, cbom_name):
     L.append(_t([("Host", sysi.get("hostname")), (t("Betriebssystem"), sysi.get("os_pretty")),
                  (t("Kernel / Architektur"), "%s / %s" % (sysi.get("kernel"), sysi.get("machine"))),
                  (t("Scan-Zeitpunkt (UTC)"), ctx.started.strftime("%Y-%m-%d %H:%M:%S")),
+                 (t("Scan-Ziel"), t("laufender Host") if getattr(ctx, "live", True) else
+                  t("entpacktes Image / Root-Dateisystem (offline, nicht ausgefuehrt)")),
                  (t("Dauer"), "%d s" % dur),
                  (t("Ausgefuehrt als"), "root" if ctx.is_root else t("Benutzer (eingeschraenkt)")),
                  (t("Werkzeug"), "pqc-inventory %s" % __version__), ("CBOM", "`%s` (CycloneDX 1.6)" % cbom_name),
@@ -583,8 +598,12 @@ def build_report(ctx, cbom_name):
 
     # 10 Hinweise
     L.append(t("\n## 10. Methodik, Werkzeuge, Einschraenkungen\n"))
-    L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste auf "
-               "diesem Host (`--no-probe` schaltet ab)."))
+    if getattr(ctx, "live", True):
+        L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste "
+                   "auf diesem Host (`--no-probe` schaltet ab)."))
+    else:
+        L.append(t("- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus "
+                   "dem Image wird ausgefuehrt."))
     L.append(t("- Jeder ausgefuehrte Befehl steht in `commands.log`, Rohausgaben unter `raw/`."))
     tools = sysi.get("tools", {})
     if tools:

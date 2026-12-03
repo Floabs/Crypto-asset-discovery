@@ -53,9 +53,13 @@ explainable result they are allowed to run on production systems.
 | [`inventory-output`](specs/inventory-output/spec.md) | CBOM, report, CSV, summary, command log, exit codes |
 | [`host-platform-support`](specs/host-platform-support/spec.md) | Installation, distribution detection, privileges, package ownership |
 
+Images and root filesystems: `--root DIR` (0008) scans an unpacked image of any supported family offline,
+independent of the scanning host's family; every file access goes through `pqcinv/rootfs.py` (`ctx.fs`).
+
 ## Conventions
 
-- Code: Python 3.8+ stdlib, package `pqcinv/`, one module per scanner under `pqcinv/scanners/`.
+- Code: Python 3.8+ stdlib, package `pqcinv/`, one module per scanner under `pqcinv/scanners/`. Scanners never call
+  `open`/`os.path`/`glob` on scanned paths directly: they use `ctx.fs` (RootFS), so host and image mode share one code path.
 - Tests: `tests/unit` (pytest, no root, no network), `tests/distro` (container per distribution
   family, full scan + schema validation). CI runs both on every pull request.
 - Work flows through OpenSpec changes (`openspec/changes/NNNN-<slug>/`) and ROADMAP.md rows.

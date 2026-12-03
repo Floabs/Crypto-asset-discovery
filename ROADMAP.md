@@ -43,6 +43,6 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 
 | Slice | Status | Capability | Evidence | Why now |
 |---|---|---|---|---|
-| 0008-container-image-scan | Planned | host-platform-support | | Scan an unpacked image / rootfs (`--root`) without running it |
+| 0008-container-image-scan | Shipped | host-platform-support, service-crypto-configuration, inventory-output | `openspec/changes/archive/2026-12-03-0008-container-image-scan/`, PR #9, review gates 17 findings fixed, distro matrix scans every exported container with `--root` | `--root DIR`: offline scan of an unpacked image / rootfs, confined to the tree (RootFS: symlinks resolved inside the root, regular files only, nothing from the image executed) |
 | 0009-more-services | Shipped | service-crypto-configuration, quantum-risk-classification | `openspec/changes/archive/2026-12-03-0009-more-services/`, PR #6, CI green (unit + 13 distro jobs with service fixtures) | PostgreSQL, MySQL/MariaDB, DNSSEC (BIND, Knot, Unbound, resolved), Kubernetes (TLS, Go PQ default, etcd secret encryption), Kerberos KDC/keytabs, Postfix effective config. Dovecot/Exim/LDAP/Redis left for a follow-up |
 | 0010-fleet-scan | Deferred | host-platform-support, inventory-output | | Many hosts over SSH with merged CBOM; after 0006 |

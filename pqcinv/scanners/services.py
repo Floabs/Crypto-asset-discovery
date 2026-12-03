@@ -1,9 +1,11 @@
 """Weitere Dienste: Datenbanken (PostgreSQL, MySQL/MariaDB), DNSSEC (BIND, Knot, Unbound,
 systemd-resolved), Kubernetes (kubeadm, kubelet, k3s/RKE2) und Kerberos-KDC/Keytabs.
 
-Alle Scanner lesen Konfigurationsdateien unter ``root`` (Standard ``/``) und melden Host-Pfade.
-Externe Werkzeuge (openssl, klist, kubelet, k3s) laufen nur bei ``live=True`` (Standard: ``root == "/"``),
-weil sie den laufenden Host beschreiben und nicht einen Dateibaum.
+Alle Scanner lesen Konfigurationsdateien unter ``root`` (Standard ``/``) und melden Pfade, wie sie im
+gescannten System heissen. Unter einem anderen ``root`` (Image, Fixture-Baum) wird jeder Zugriff ueber
+``RootFS`` auf den Baum begrenzt: Symlinks werden relativ zum Root aufgeloest, nur regulaere Dateien gelesen
+(0008-container-image-scan). Werkzeuge, die den laufenden Host beschreiben (openssl ciphers, kubelet, k3s),
+laufen nur bei ``live=True`` (Standard: ``root == "/"``); ``klist -k -e`` liest nur die begrenzte Datei.
 
 Geheimes Material wird nie ausgegeben:
   * DNSSEC: nur oeffentliche K*.key-Dateien werden gelesen, .private nie.
@@ -24,6 +26,7 @@ from ..classify import classify, worst
 from .configs import _proto
 
 MAX_READ = 2 * 1024 * 1024
+MAX_INCLUDES = 200      # files per include tree (postgresql.conf, my.cnf, named.conf, sshd_config)
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "ip6-localhost", "127.0.1.1"}
 TLS_OLD = re.compile(r"^(?:SSLv\d|TLSv?1(?:\.[01])?|TLS1[01]|VersionTLS1[01]|1\.[01])$", re.I)
 SECRET_KEY = (r"(?:pass(?:word|wd|phrase)?|secret|token|psk|key[-_]?data|private[-_]?key|api[-_]?key|"
@@ -56,11 +59,56 @@ def _host(root, path):
     return "/" + ("" if rel == "." else rel)
 
 
+_FS = {}
+
+
+def _fs(root):
+    from ..rootfs import RootFS
+    key = os.path.abspath(root)
+    if key not in _FS:
+        _FS[key] = RootFS(root)
+    return _FS[key]
+
+
 def _glob(root, *patterns):
+    """Sorted host paths (below root) matching root-relative patterns; image mode: confined matching."""
+    fs = _fs(root)
     out = []
     for p in patterns:
-        out += sorted(glob.glob(_j(root, p)))
+        if fs.live:
+            out += sorted(glob.glob(_j(root, p)))
+        else:
+            out += [_j(root, g) for g in fs.glob("/" + p.lstrip("/"))]
     return out
+
+
+def _globh(root, host_pattern):
+    """Like _glob for a pattern that already is a host path below root."""
+    return _glob(root, _host(root, host_pattern))
+
+
+def _read(root, path, limit=MAX_READ):
+    """Regular file below root (host path, e.g. from _j/_glob); image mode resolves it inside root."""
+    fs = _fs(root)
+    if fs.live:
+        return read_regular(path, limit)
+    return fs.read_text(_host(root, path), limit=limit)
+
+
+def _exists(root, path):
+    fs = _fs(root)
+    return os.path.exists(path) if fs.live else fs.exists(_host(root, path))
+
+
+def _isfile(root, path):
+    fs = _fs(root)
+    return os.path.isfile(path) if fs.live else fs.isfile(_host(root, path))
+
+
+def _real(root, path):
+    """Canonical host path (for de-duplication), resolved inside root in image mode."""
+    fs = _fs(root)
+    return os.path.realpath(path) if fs.live else _j(root, fs.realpath(_host(root, path)))
 
 
 def read_regular(path, limit=MAX_READ):
@@ -88,8 +136,6 @@ def read_regular(path, limit=MAX_READ):
     finally:
         os.close(fd)
 
-
-_read = read_regular
 
 
 def redact(text):
@@ -188,11 +234,17 @@ PG_CONF = ("etc/postgresql/*/*/postgresql.conf", "etc/postgresql/postgresql.conf
            "var/lib/postgresql/*/data/postgresql.conf")
 
 
-def parse_pg_conf(path, root, conf=None, depth=0):
-    """postgresql.conf inkl. include, include_if_exists, include_dir. Letzte Zuweisung gewinnt."""
+def parse_pg_conf(path, root, conf=None, depth=0, seen=None):
+    """postgresql.conf inkl. include, include_if_exists, include_dir. Letzte Zuweisung gewinnt.
+    Jede Datei hoechstens einmal, hoechstens MAX_INCLUDES Dateien (Include-Fan-out aus einem Image, 0008)."""
     conf = {} if conf is None else conf
-    txt = _read(path)
-    if txt is None or depth > 10:
+    seen = set() if seen is None else seen
+    real = _real(root, path)
+    if depth > 10 or real in seen or len(seen) >= MAX_INCLUDES:
+        return conf
+    seen.add(real)
+    txt = _read(root, path)
+    if txt is None:
         return conf
     for line in txt.splitlines():
         m = re.match(r"^\s*([A-Za-z_][\w.]*)\s*(?:=\s*|\s+)('(?:[^']|'')*'|[^#\s]+)?", line)
@@ -205,10 +257,10 @@ def parse_pg_conf(path, root, conf=None, depth=0):
             target = v if v.startswith("/") else os.path.join(os.path.dirname(_host(root, path)), v)
             target = _j(root, target)
             if k == "include_dir":
-                for f in sorted(glob.glob(os.path.join(target, "*.conf"))):
-                    parse_pg_conf(f, root, conf, depth + 1)
+                for f in _globh(root, os.path.join(target, "*.conf")):
+                    parse_pg_conf(f, root, conf, depth + 1, seen)
             else:
-                parse_pg_conf(target, root, conf, depth + 1)
+                parse_pg_conf(target, root, conf, depth + 1, seen)
             continue
         conf[k] = v
     return conf
@@ -220,7 +272,7 @@ def _pg_version(root, conf_path, conf):
     if conf.get("data_directory"):
         candidates.insert(0, _j(root, conf["data_directory"]))
     for d in candidates:
-        v = (_read(os.path.join(d, "PG_VERSION")) or "").strip()
+        v = (_read(root, os.path.join(d, "PG_VERSION")) or "").strip()
         if re.match(r"^\d+(\.\d+)?$", v):
             return v
     return m.group(1) if m else ""
@@ -255,12 +307,12 @@ def scan_postgresql(ctx, root="/", live=None):
     live = _live(root, live)
     seen = set()
     for conf_path in _glob(root, *PG_CONF):
-        real = os.path.realpath(conf_path)
+        real = _real(root, conf_path)
         if real in seen:
             continue
         seen.add(real)
         conf = parse_pg_conf(conf_path, root)
-        txt = _read(conf_path) or ""
+        txt = _read(root, conf_path) or ""
         _save(ctx, "postgresql", root, conf_path, txt)
         host = _host(root, conf_path)
         ver = _pg_version(root, conf_path, conf)
@@ -319,7 +371,7 @@ def scan_postgresql(ctx, root="/", live=None):
         # Authentisierung: password_encryption + pg_hba.conf
         hba_path = _j(root, conf["hba_file"]) if conf.get("hba_file") else \
             os.path.join(os.path.dirname(conf_path), "pg_hba.conf")
-        hba_txt = _read(hba_path)
+        hba_txt = _read(root, hba_path)
         pwenc = conf.get("password_encryption", "scram-sha-256" if major >= 14 else ("md5" if major else ""))
         if pwenc.lower() in ("on", "true"):
             pwenc = "md5"
@@ -386,8 +438,8 @@ def parse_my_cnf(path, root, state=None, depth=0):
     if state is None:
         state = ({}, [], set())
     conf, files, seen = state
-    real = os.path.realpath(path)
-    txt = _read(path)
+    real = _real(root, path)
+    txt = _read(root, path)
     if txt is None or real in seen or depth > 10:
         return state
     seen.add(real)
@@ -401,7 +453,7 @@ def parse_my_cnf(path, root, state=None, depth=0):
         if m:
             target = _j(root, m.group(2))
             if m.group(1):
-                for f in sorted(glob.glob(os.path.join(target, "*.cnf"))):
+                for f in _globh(root, os.path.join(target, "*.cnf")):
                     parse_my_cnf(f, root, state, depth + 1)
             else:
                 parse_my_cnf(target, root, state, depth + 1)
@@ -427,7 +479,7 @@ def parse_my_cnf(path, root, state=None, depth=0):
 
 def scan_mysql(ctx, root="/", live=None):
     live = _live(root, live)
-    tops = [p for p in _glob(root, *MY_TOP) if os.path.isfile(p)]
+    tops = [p for p in _glob(root, *MY_TOP) if _isfile(root, p)]
     state = None
     for p in tops:
         state = parse_my_cnf(p, root, state)
@@ -441,8 +493,8 @@ def scan_mysql(ctx, root="/", live=None):
     for path, txt in files:
         _save(ctx, "mysql", root, path, txt)
     mariadb = bool(conf.get("__mariadb_section")) or bool(_glob(root, "etc/mysql/mariadb.conf.d")) or \
-        any(os.path.exists(_j(root, b)) for b in ("usr/sbin/mariadbd", "usr/bin/mariadbd", "usr/libexec/mariadbd"))
-    mysql_bin = any(os.path.exists(_j(root, b)) for b in ("usr/sbin/mysqld", "usr/bin/mysqld", "usr/libexec/mysqld"))
+        any(_exists(root, _j(root, b)) for b in ("usr/sbin/mariadbd", "usr/bin/mariadbd", "usr/libexec/mariadbd"))
+    mysql_bin = any(_exists(root, _j(root, b)) for b in ("usr/sbin/mysqld", "usr/bin/mysqld", "usr/libexec/mysqld"))
     server_keys = [k for k in conf if not k.startswith("__")]
     if not (server_keys or mariadb or mysql_bin):
         return              # nur Client-Konfiguration
@@ -576,8 +628,8 @@ def strip_named_comments(text):
 def parse_named_conf(path, root, acc=None, depth=0):
     """named.conf inkl. include "...";  -> [(pfad, text)]"""
     acc = [] if acc is None else acc
-    txt = _read(path)
-    if txt is None or depth > 10 or any(os.path.realpath(p) == os.path.realpath(path) for p, _ in acc):
+    txt = _read(root, path)
+    if txt is None or depth > 10 or any(_real(root, p) == _real(root, path) for p, _ in acc):
         return acc
     acc.append((path, txt))
     clean = strip_named_comments(txt)
@@ -608,7 +660,7 @@ def _without_blocks(text, keyword):
 def scan_bind(ctx, root="/"):
     files = []
     for c in BIND_CONF:
-        if os.path.isfile(_j(root, c)):
+        if _isfile(root, _j(root, c)):
             files = parse_named_conf(_j(root, c), root, files)
     text = ""
     for p, t in files:
@@ -675,13 +727,13 @@ def scan_bind(ctx, root="/"):
     for d in dirs:
         for kf in _glob(root, d + "/K*.key"):
             m = re.match(r"^K(.+?)\.?\+(\d{3})\+(\d{5})\.key$", os.path.basename(kf))
-            if not m or os.path.realpath(kf) in seen:
+            if not m or _real(root, kf) in seen:
                 continue
-            seen.add(os.path.realpath(kf))
+            seen.add(_real(root, kf))
             zone, num, tag = m.group(1).rstrip(".") or ".", int(m.group(2)), m.group(3)
             if num not in DNSSEC_ALGS and num >= 100:      # TSIG-Schluessel (157, 161-165), kein DNSSEC
                 continue
-            body = _read(kf) or ""
+            body = _read(root, kf) or ""
             km = re.search(r"\bDNSKEY\s+(\d+)\s+3\s+(\d+)\s+([A-Za-z0-9+/=\s()]+)", body)
             flags_ = int(km.group(1)) if km else 0
             role = "KSK" if flags_ & 1 else "ZSK" if km else "?"
@@ -694,7 +746,7 @@ def scan_bind(ctx, root="/"):
 
 def scan_knot(ctx, root="/"):
     p = _j(root, "etc/knot/knot.conf")
-    txt = _read(p)
+    txt = _read(root, p)
     if txt is None:
         return
     _save(ctx, "knot", root, p, txt)
@@ -729,15 +781,18 @@ def _anchor_algs(text):
 
 def scan_unbound(ctx, root="/"):
     conf = _j(root, "etc/unbound/unbound.conf")
-    files, todo = [], [conf]
+    files, todo, queued = [], [conf], {conf}
     while todo and len(files) < 50:
         p = todo.pop(0)
-        t = _read(p)
-        if t is None or p in [f for f, _ in files]:
+        t = _read(root, p)
+        if t is None:
             continue
         files.append((p, t))
-        for inc in re.findall(r'(?m)^\s*include(?:-toplevel)?:\s*"?([^"\s]+)"?', t):
-            todo += sorted(glob.glob(_j(root, inc)))
+        for inc in list(dict.fromkeys(re.findall(r'(?m)^\s*include(?:-toplevel)?:\s*"?([^"\s]+)"?', t)))[:MAX_INCLUDES]:
+            for g in _glob(root, inc):
+                if g not in queued:
+                    queued.add(g)
+                    todo.append(g)
     if not files:
         return
     text = "\n".join(re.sub(r"(?m)#.*$", "", t) for _, t in files)
@@ -747,9 +802,9 @@ def scan_unbound(ctx, root="/"):
     inline = "\n".join(re.findall(r'(?m)^\s*trust-anchor:\s*"([^"]+)"', text))
     algs, desc = _anchor_algs(inline)
     for af in anchor_files:
-        txt = _read(_j(root, af))
+        txt = _read(root, _j(root, af))
         if txt is None:      # wird erst beim Start aus dns-root-data angelegt
-            txt = _read(_j(root, "usr/share/dns/root.key"))
+            txt = _read(root, _j(root, "usr/share/dns/root.key"))
             if txt is not None:
                 desc.append("%s fehlt, Vorlage /usr/share/dns/root.key" % af)
         a2, d2 = _anchor_algs(txt or "")
@@ -769,7 +824,7 @@ def scan_resolved(ctx, root="/"):
     files = _glob(root, "etc/systemd/resolved.conf", "etc/systemd/resolved.conf.d/*.conf")
     val = ""
     for f in files:
-        for m in re.findall(r"(?m)^[ \t]*DNSSEC[ \t]*=[ \t]*(\S*)", _read(f) or ""):
+        for m in re.findall(r"(?m)^[ \t]*DNSSEC[ \t]*=[ \t]*(\S*)", _read(root, f) or ""):
             val = m
     if not files:
         return
@@ -890,7 +945,7 @@ def parse_encryption_config(text):
 
 def _encryption_findings(ctx, root, cfg_path, owner, source):
     host = _host(root, cfg_path)
-    txt = _read(cfg_path)
+    txt = _read(root, cfg_path)
     if txt is None:
         ctx.note("Kubernetes: EncryptionConfiguration %s nicht lesbar (Root noetig?)" % host)
         return
@@ -953,7 +1008,7 @@ def scan_kubernetes(ctx, root="/", live=None):
     k8s_version = ""
     manifests = {}
     for mf in _glob(root, "etc/kubernetes/manifests/*.yaml", "etc/kubernetes/manifests/*.yml"):
-        txt = _read(mf)
+        txt = _read(root, mf)
         if txt is None:
             continue
         _save(ctx, "kubernetes", root, mf, txt)
@@ -962,7 +1017,7 @@ def scan_kubernetes(ctx, root="/", live=None):
         if m["component"].startswith("kube-") and m["version"]:
             k8s_version = k8s_version or m["version"]
     kubelet_cfg = _j(root, "var/lib/kubelet/config.yaml")
-    if not k8s_version and live and (manifests or os.path.exists(kubelet_cfg)) and ctx.have("kubelet"):
+    if not k8s_version and live and (manifests or _exists(root, kubelet_cfg)) and ctx.have("kubelet"):
         m = re.search(r"v(\d+\.\d+(?:\.\d+)?)", ctx.run(["kubelet", "--version"], record=True))
         k8s_version = m.group(1) if m else ""
     hint = "" if live else " (Dateibaum-Scan)"
@@ -990,16 +1045,16 @@ def scan_kubernetes(ctx, root="/", live=None):
             _add_flags(a, _tls_flags(f.get("tls-min-version", "")) +
                        ["Schluesselaustausch: Go-Standard der etcd-Version %s - per Live-Handshake (Port 2379) "
                         "bestaetigen" % (m["version"] or "?")])
-    txt = _read(kubelet_cfg)
+    txt = _read(root, kubelet_cfg)
     if txt is not None:
         _save(ctx, "kubernetes", root, kubelet_cfg, txt)
         _k8s_tls(ctx, "kubelet TLS (/var/lib/kubelet/config.yaml)", "/var/lib/kubelet/config.yaml", "kubelet",
                  k8s_version, "", _yaml_list(txt, "tlsCipherSuites"), _yaml_scalar(txt, "tlsMinVersion"), {}, hint)
     for dist in ("k3s", "rke2"):
         cfgp = _j(root, "etc/rancher/%s/config.yaml" % dist)
-        txt = _read(cfgp)
+        txt = _read(root, cfgp)
         enc = _j(root, "var/lib/rancher/%s/server/cred/encryption-config.json" % dist)
-        if txt is None and not os.path.exists(enc):
+        if txt is None and not _exists(root, enc):
             continue
         txt = txt or ""
         if txt:
@@ -1015,7 +1070,7 @@ def scan_kubernetes(ctx, root="/", live=None):
         _k8s_tls(ctx, "%s kube-apiserver TLS (/etc/rancher/%s/config.yaml)" % (dist, dist),
                  "/etc/rancher/%s/config.yaml" % dist, dist, ver, "", _split(args.get("tls-cipher-suites", "")),
                  args.get("tls-min-version", ""), {}, hint)
-        if os.path.exists(enc):
+        if _exists(root, enc):
             _encryption_findings(ctx, root, enc, dist, "/etc/rancher/%s/config.yaml" % dist)
         elif re.search(r"(?m)^\s*secrets-encryption:\s*true", txt):
             ctx.note("%s: secrets-encryption aktiv, Konfiguration %s nicht lesbar" % (dist, _host(root, enc)))
@@ -1036,7 +1091,7 @@ def scan_kerberos(ctx, root="/", live=None):
     live = _live(root, live)
     for c in KDC_CONF:
         p = _j(root, c)
-        txt = _read(p)
+        txt = _read(root, p)
         if txt is None:
             continue
         _save(ctx, "kdc", root, p, txt)
@@ -1057,23 +1112,23 @@ def scan_kerberos(ctx, root="/", live=None):
                  " ".join(sup), mk[0] if mk else "Standard"), algorithms=algs, flags=flags)
     seen = set()
     for kt in _glob(root, *KEYTABS):
-        if os.path.realpath(kt) in seen or not os.path.isfile(kt):
+        if _real(root, kt) in seen or not _isfile(root, kt):
             continue
-        seen.add(os.path.realpath(kt))
+        seen.add(_real(root, kt))
         host = _host(root, kt)
-        if not (live and ctx.have("klist")):
-            if live:
-                ctx.note("klist nicht installiert - enctypes der Keytab %s nicht erfasst" % host)
+        if not ctx.have("klist"):
+            ctx.note("klist nicht installiert - enctypes der Keytab %s nicht erfasst" % host)
             _cfg(ctx, "Kerberos-Keytab %s" % host, path=host, protocol="kerberos", service="Kerberos",
-                 details="enctypes nicht ermittelt (%s)" % ("klist fehlt" if live else "Dateibaum-Scan"),
-                 algorithms=[])
+                 details="enctypes nicht ermittelt (%s)" % "klist fehlt", algorithms=[])
             continue
-        if not os.access(kt, os.R_OK):
+        fs = _fs(root)
+        if not (os.access(kt, os.R_OK) if fs.live else fs.readable(host)):
             ctx.note("Kerberos-Keytab %s nicht lesbar - enctypes nicht erfasst (sudo verwenden)" % host)
             continue
-        # -e zeigt nur Verfahrensnamen; -K (Schluesselbytes) wird nie verwendet
-        out = ctx.run(["klist", "-k", "-e", kt], raw="configs/services/klist_%s.txt" %
-                      re.sub(r"[^A-Za-z0-9._-]+", "_", host.strip("/")))
+        # -e zeigt nur Verfahrensnamen; -K (Schluesselbytes) wird nie verwendet. Image: private Kopie (0008)
+        with fs.tool_file(kt if fs.live else host, ctx.tmp) as ktp:
+            out = ctx.run(["klist", "-k", "-e", ktp], raw="configs/services/klist_%s.txt" %
+                          re.sub(r"[^A-Za-z0-9._-]+", "_", host.strip("/"))) if ktp else ""
         counts = {}
         for enc in re.findall(r"(?m)^\s*\d+\s+(?:\S+\s+\S+\s+)?\S+\s+\(([\w:-]+)\)\s*$", out):
             enc = enc.split(":")[-1]          # MIT >= 1.21: "(DEPRECATED:arcfour-hmac)"

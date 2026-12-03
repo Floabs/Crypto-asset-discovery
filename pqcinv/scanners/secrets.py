@@ -44,14 +44,19 @@ def redact(s):
 
 def scan_gitleaks(ctx, roots):
     found = 0
+    fs = ctx.fs
     for root in roots:
-        if not os.path.isdir(root):
+        if not fs.isdir(root):
+            continue
+        # image mode: the confined directory (gitleaks does not follow symlinks), guest paths in findings
+        hroot = fs.resolve(root)
+        if not hroot:
             continue
         rep = os.path.join(ctx.tmp, "gitleaks.json")
-        ctx.run(["gitleaks", "dir", root, "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json",
+        ctx.run(["gitleaks", "dir", hroot, "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json",
                  "--report-path", rep, "--max-target-megabytes", str(max(1, ctx.max_file // 1048576))], timeout=1800)
         if not os.path.exists(rep):
-            ctx.run(["gitleaks", "detect", "--no-git", "--source", root, "--redact", "--no-banner", "--exit-code", "0",
+            ctx.run(["gitleaks", "detect", "--no-git", "--source", hroot, "--redact", "--no-banner", "--exit-code", "0",
                      "--report-format", "json", "--report-path", rep], timeout=1800)
         try:
             data = json.load(open(rep))
@@ -60,9 +65,14 @@ def scan_gitleaks(ctx, roots):
         os.unlink(rep)
         for d in data:
             path = d.get("File", "")
+            if not fs.live:
+                rel = os.path.relpath(path if os.path.isabs(path) else os.path.join(hroot, path), hroot)
+                if rel == ".." or rel.startswith("../"):
+                    continue
+                path = (root.rstrip("/") or "") + "/" + rel
             ctx.inv.add("secret", d.get("RuleID", "secret"), key=("secret", path, d.get("StartLine"), d.get("RuleID")),
                         path=path, line=d.get("StartLine"), rule=d.get("Description") or d.get("RuleID"),
-                        hint="REDACTED (gitleaks)", tool="gitleaks", file=file_meta(path),
+                        hint="REDACTED (gitleaks)", tool="gitleaks", file=file_meta(path, fs),
                         package=ctx.pkg_of(path), status="unknown")
             found += 1
     return found
@@ -72,13 +82,14 @@ def scan_builtin(ctx, roots, skip_lines=frozenset()):
     """Built-in rules; skip_lines = {(path, line)} already reported by gitleaks."""
     found = 0
     ctx.cmdlog.write("$ python: eingebaute Secret-Regeln (%s) ueber %s\n" % (", ".join(n for n, _ in RULES), " ".join(roots)))
-    for path, st in iter_files(roots, skip=SKIP_DIRS + ("/etc/ssl/certs", "/usr/share")):
+    fs = ctx.fs
+    for path, st in iter_files(roots, skip=SKIP_DIRS + ("/etc/ssl/certs", "/usr/share"), fs=fs):
         if st.st_size == 0 or st.st_size > min(ctx.max_file, 1024 * 1024) or path.endswith(TEXT_EXT_SKIP):
             continue
         if "/node_modules/" in path or "/site-packages/" in path or "/.cache/" in path or "/.git/objects/" in path:
             continue
         try:
-            with open(path, "rb") as f:
+            with fs.open(path, "rb") as f:
                 data = f.read()
         except OSError:
             continue
@@ -100,7 +111,7 @@ def scan_builtin(ctx, roots, skip_lines=frozenset()):
                     continue
                 ctx.inv.add("secret", name, key=("secret", path, lineno, name), path=path, line=lineno, rule=name,
                             test_material=bool(CODE_OR_TEST.search(path)),
-                            hint=redact(val), tool="pqc-inventory", file=file_meta(path),
+                            hint=redact(val), tool="pqc-inventory", file=file_meta(path, fs),
                             package=ctx.pkg_of(path), status="unknown")
                 found += 1
                 break
@@ -109,7 +120,7 @@ def scan_builtin(ctx, roots, skip_lines=frozenset()):
 
 def scan_secrets(ctx, roots=None, tool="auto"):
     ctx.log("[secrets] Secrets (redigiert)")
-    roots = [r for r in (roots or DEFAULT_SECRET_DIRS) if os.path.isdir(r)]
+    roots = [r for r in (roots or DEFAULT_SECRET_DIRS) if ctx.fs.isdir(r)]
     if tool in ("auto", "gitleaks") and ctx.have("gitleaks"):
         n = scan_gitleaks(ctx, roots)
         ctx.inv.system["secret_tool"] = "gitleaks"
