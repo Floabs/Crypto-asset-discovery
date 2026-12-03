@@ -14,9 +14,9 @@
 
 - [x] 3.1 Replace `distro-e2e.yml` by `ci.yml`: jobs lint, unit (3.8-3.14, schema validator, no skips), distro (unchanged), ci-ok aggregate
 - [x] 3.2 Pin actions to commit SHAs, add `.github/dependabot.yml`
-- [ ] 3.3 Verify the workflow on the pull request: every job green, `ci-ok` green
+- [x] 3.3 Verify the workflow on the pull request: every job green, `ci-ok` green
 
 ## 4. Docs and roadmap
 
 - [x] 4.1 CONTRIBUTING.md "CI" section, PR template, README badge
-- [ ] 4.2 Update the ROADMAP.md row for 0004 (status + evidence)
+- [x] 4.2 Update the ROADMAP.md row for 0004 (status + evidence)
