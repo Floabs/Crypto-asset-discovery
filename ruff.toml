@@ -1,0 +1,6 @@
+# Lint for correctness only (syntax errors + pyflakes); no formatter, no style rules. See 0004 design.
+target-version = "py38"
+extend-exclude = ["tests/distro/out"]
+
+[lint]
+select = ["E9", "F"]
