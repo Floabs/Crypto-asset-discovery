@@ -28,7 +28,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 |---|---|---|---|---|
 | 0001-multi-distro-support | In flight | host-platform-support, crypto-library-discovery, key-material-inventory, runtime-crypto-probing | | RHEL/Fedora, SUSE, Arch, Alpine: package DB backends, installer per package manager, container E2E tests per family (`tests/unit`, `tests/distro`) |
 | 0002-lattice-confidence-classification | In flight | quantum-risk-classification, inventory-output | | Nov/Dec 2026 lattice results + NSA advisory: tag math family, flag reduced margin for low lattice levels, recommend highest level, cross-family hybrids and hash-based signatures for long-lived keys |
-| 0003-contribution-standard | In flight | (process, no spec delta) | | CONTRIBUTING.md, AGENTS.md and change-proposal issue template so agents can propose changes via `openspec explore` |
+| 0003-contribution-standard | In flight | (process, no spec delta) | PR, `openspec/changes/0003-contribution-standard/` | CONTRIBUTING.md, AGENTS.md and change-proposal issue template so agents can propose changes via `openspec explore` |
 | 0004-ci-pipeline | Planned | (process) | | GitHub Actions: pytest + distro matrix + CBOM schema validation on every PR |
 
 ## Phase 2 - Output and comparison
