@@ -1,4 +1,4 @@
-"""Kommandozeile: pqc-inventory [OPTIONEN]"""
+"""Kommandozeile: pqc-inventory [OPTIONEN] | pqc-inventory diff ALT NEU"""
 import argparse
 import datetime
 import json
@@ -48,6 +48,11 @@ def system_info(ctx):
 
 
 def main(argv=None):
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["diff"]:              # pqc-inventory diff ALT NEU: zwei Scans vergleichen (pqcinv/diff.py)
+        from .diff import main as diff_main
+        return diff_main(argv[1:])
     ap = argparse.ArgumentParser(
         prog="pqc-inventory",
         description="Erstellt ein Krypto-Inventar (CycloneDX-1.6-CBOM + Markdown-Report) eines Linux-Hosts und "

@@ -47,3 +47,20 @@ fi
 
 step "assertions"
 "$PY" /src/tests/distro/check_scan.py /out "$FAMILY" "$PKGDB" "$PURL"
+
+step "diff: compare two scans (0006)"
+mkdir -p /srv/e2e-diff
+ssh-keygen -q -t ed25519 -N "" -C diff -f /srv/e2e-diff/id_ed25519
+pqc-inventory -o /out/diff-a -m keys --key-paths /srv/e2e-diff --no-probe >/dev/null || true
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out /srv/e2e-diff/weak.key 2>/dev/null
+chmod 0644 /srv/e2e-diff/weak.key
+pqc-inventory -o /out/diff-b -m keys --key-paths /srv/e2e-diff --no-probe >/dev/null || true
+drc=0; pqc-inventory diff /out/scan /out/scan >/dev/null || drc=$?
+[ "$drc" -eq 0 ] || { echo "FAIL: diff of a scan with itself exited $drc, expected 0"; exit 1; }
+drc=0; pqc-inventory diff /out/diff-a /out/diff-b -o /out/diff >/dev/null || drc=$?
+[ "$drc" -eq 1 ] || { echo "FAIL: diff with a new P1 key exited $drc, expected 1 (regression)"; exit 1; }
+grep -q '"name": "weak.key"' /out/diff/diff.json || { echo "FAIL: weak.key missing in diff.json"; exit 1; }
+drc=0; pqc-inventory diff /out/diff-b /out/diff-a --lang en >/out/diff/reverse.md || drc=$?
+[ "$drc" -eq 0 ] && grep -q '^## Removed findings (1)' /out/diff/reverse.md \
+  || { echo "FAIL: reverse diff exited $drc or does not list the removed key"; exit 1; }
+echo "diff checks passed"
