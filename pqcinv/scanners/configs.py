@@ -244,18 +244,19 @@ def scan_postfix(ctx, root="/", live=None):
     live = (os.path.abspath(root) == "/") if live is None else live
     main_cf = os.path.join(root, "etc/postfix/main.cf")
     if live and ctx.have("postconf"):
-        ctx.run(["postconf", "-n"], raw="configs/postconf-n.txt")
+        from .services import redact
+        ctx.save_raw("configs/postconf-n.txt", redact(ctx.run(["postconf", "-n"])))
         o = ctx.run(["postconf"] + list(POSTFIX_KEYS), raw="configs/postconf-tls.txt")
         v = dict(re.findall(r"^(\S+)\s*=\s*(.*)$", o, re.M))
         source = "postconf (effektiv)"
         if not v:
             return
     elif os.path.isfile(main_cf):
-        try:
-            txt = open(main_cf, errors="replace").read()
-        except OSError:
+        from .services import read_regular, redact
+        txt = read_regular(main_cf)
+        if txt is None:
             return
-        ctx.save_raw("configs/postfix-main.cf", txt)
+        ctx.save_raw("configs/postfix-main.cf", redact(txt))
         v = parse_main_cf(txt)
         source = "main.cf (nur explizite Werte)"
         ctx.note("postconf nicht verfuegbar: Postfix-Standardwerte (z. B. tls_eecdh_auto_curves) nicht aufgeloest")

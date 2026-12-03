@@ -46,8 +46,8 @@ so a default Postfix reports no key exchange at all, and Kerberos ignores the KD
 - Distributions: all. Paths for Debian, RHEL/Fedora, SUSE, Arch and Alpine layouts are searched; no tool is
   distribution-specific.
 - Invariants:
-  (1) read-only: only reads files and runs `postconf`, `klist -k -e`, `openssl ciphers`, `kubelet --version`;
-  none change state.
+  (1) read-only: only reads regular files and runs `postconf`, `postconf -n`, `klist -k -e`, `openssl ciphers`,
+  `kubelet --version`, `k3s --version`, `rke2 --version`; none change state.
   (2) no secrets: DNSSEC `.private` files are never opened, `klist` is never called with `-K`, the
   Kubernetes `EncryptionConfiguration` is parsed in memory and never copied to `raw/`; only provider names
   and key lengths are reported. A unit test asserts the fixture key never appears in any output file.

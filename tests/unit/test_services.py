@@ -503,3 +503,71 @@ def test_full_fixture_root_produces_valid_cbom(ctx, tmp_path):
                                       ("!SSLv2, !SSLv3, !TLSv1, !TLSv1.1", []), ("", [])])
 def test_postfix_old_protocols(spec, old):
     assert configs.postfix_old_protocols(spec) == old
+
+
+# ------------------------------------------------------- review gate regressions (0009)
+@pytest.mark.parametrize("text,secret", [
+    ('datastore-endpoint: "mysql://k3s:DbPw0009@tcp(db:3306)/k3s"', "DbPw0009"),
+    ("    env:\n    - name: DB_PASSWORD\n      value: EnvVal0009\n", "EnvVal0009"),
+    ("secret: |\n  BlockLine0009\n  BlockLine2\nother: x\n", "BlockLine0009"),
+    ("masterauth Mauth0009", "Mauth0009"),
+    ("PrivateKey = WgPriv0009", "WgPriv0009"),
+    ("--client-key-data=KeyData0009", "KeyData0009"),
+    ("apikey: Api0009", "Api0009"),
+    ("smtp_sasl_password_maps = static:user:Static0009", "Static0009"),
+])
+def test_redact_review_findings(text, secret):
+    out = services.redact(text)
+    assert secret not in out
+    assert "other: x" in services.redact("secret: |\n  a\nother: x\n")
+
+
+def test_pg_hba_file_pointing_elsewhere_is_not_copied(ctx, tmp_path):
+    shadow = w(tmp_path, "etc/shadow", "root:$6$SHADOWHASHLEAK0009:19000:0:99999:7:::\n")
+    w(tmp_path, "var/lib/pgsql/data/PG_VERSION", "16")
+    w(tmp_path, "var/lib/pgsql/data/postgresql.conf", "ssl = on\nhba_file = '/etc/shadow'\n")
+    services.scan_postgresql(ctx, str(tmp_path), live=False)
+    assert shadow.exists() and "SHADOWHASHLEAK0009" not in all_output(ctx)
+
+
+def test_fifo_and_device_are_not_read(ctx, tmp_path):
+    d = tmp_path / "var/lib/bind"
+    d.mkdir(parents=True)
+    os.mkfifo(str(d / "Kfifo.example.+013+11111.key"))
+    os.symlink("/dev/zero", str(d / "Kzero.example.+013+22222.key"))
+    services.scan_bind(ctx, str(tmp_path))          # must return, not block or exhaust memory
+    assert services.read_regular(str(d / "Kzero.example.+013+22222.key")) is None
+
+
+def test_knot_tsig_algorithms_are_not_dnssec(ctx, tmp_path):
+    w(tmp_path, "etc/knot/knot.conf", "key:\n  - id: xfr\n    algorithm: hmac-sha256\n    secret: S0009==\n")
+    services.scan_knot(ctx, str(tmp_path))
+    assert not assets(ctx)
+    assert "S0009" not in all_output(ctx)
+
+
+def test_mysql_ssl_zero_on_network_is_broken(ctx, tmp_path):
+    w(tmp_path, "etc/my.cnf", "[mysqld]\nssl = 0\n")
+    services.scan_mysql(ctx, str(tmp_path), live=False)
+    assert one(ctx, "MySQL TLS")["status"] == "broken"
+
+
+@pytest.mark.parametrize("line,ssl,status", [("hostssl all all all password", "on", "legacy"),
+                                             ("host all all all password", "on", "broken"),
+                                             ("host all all all password", "off", "broken"),
+                                             ("local all all password", "off", "legacy")])
+def test_pg_cleartext_password_status(ctx, tmp_path, line, ssl, status):
+    w(tmp_path, "var/lib/postgresql/data/PG_VERSION", "16")
+    w(tmp_path, "var/lib/postgresql/data/postgresql.conf", "ssl = %s\nlisten_addresses = '*'\n" % ssl)
+    w(tmp_path, "var/lib/postgresql/data/pg_hba.conf", line + "\n")
+    services.scan_postgresql(ctx, str(tmp_path), live=False)
+    assert one(ctx, "PostgreSQL 16 Authentisierung")["status"] == status
+
+
+def test_bind_and_resolved_anchors_are_p4(ctx, tmp_path):
+    w(tmp_path, "etc/bind/named.conf", "options { dnssec-validation auto; };\n")
+    w(tmp_path, "etc/systemd/resolved.conf", "[Resolve]\nDNSSEC=yes\n")
+    services.scan_dnssec(ctx, str(tmp_path))
+    prioritize(ctx)
+    for name in ("DNSSEC-Validierung (BIND)", "DNSSEC-Validierung (systemd-resolved)"):
+        assert one(ctx, name)["priority"] == 4

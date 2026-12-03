@@ -51,18 +51,28 @@ The scanner SHALL record the TLS configuration of PostgreSQL (postgresql.conf wi
 - WHEN the configs module runs
 - THEN the PostgreSQL TLS entry has key-exchange status hybrid
 
-### Requirement: Database password authentication
-The scanner SHALL record password_encryption and the pg_hba.conf authentication methods of PostgreSQL and the default authentication plugin of MySQL/MariaDB; MD5, cleartext and mysql_native_password authentication SHALL be reported as broken. Password lines SHALL be removed before configuration files are copied to raw output.
-
-#### Scenario: md5 in pg_hba
-- GIVEN a pg_hba.conf host line with method md5
-- WHEN the configs module runs
-- THEN the PostgreSQL authentication entry has status broken and names MD5
-
 #### Scenario: MySQL PQC groups
 - GIVEN [mysqld] tls_kex = X25519MLKEM768:secp256r1
 - WHEN the configs module runs
 - THEN the MySQL TLS entry has key-exchange status hybrid
+
+### Requirement: Database password authentication
+The scanner SHALL record password_encryption and the pg_hba.conf authentication methods of PostgreSQL and the configured default authentication plugin of MySQL/MariaDB. MD5 password storage, mysql_native_password and cleartext passwords on connections that may be unencrypted (pg_hba host) SHALL be reported as broken; cleartext passwords restricted to TLS (hostssl) or the local socket SHALL be reported as legacy. Secret values SHALL be removed before configuration files are copied to raw output.
+
+#### Scenario: md5 in pg_hba
+- GIVEN password_encryption = md5 and a pg_hba.conf host line with method md5
+- WHEN the configs module runs
+- THEN the PostgreSQL authentication entry has status broken and names MD5
+
+#### Scenario: md5 method with SCRAM passwords
+- GIVEN PostgreSQL 16 with the default password_encryption and a pg_hba.conf line with method md5
+- WHEN the configs module runs
+- THEN the authentication entry is not broken and a flag recommends switching the method to scram-sha-256
+
+#### Scenario: Cleartext password without TLS
+- GIVEN a pg_hba.conf host line with method password
+- WHEN the configs module runs
+- THEN the PostgreSQL authentication entry has status broken
 
 #### Scenario: MariaDB native password
 - GIVEN [mariadb] default_authentication_plugin = mysql_native_password
@@ -80,7 +90,7 @@ The scanner SHALL record DNSSEC signing algorithms of BIND (dnssec-policy and K*
 #### Scenario: BIND ECDSA zone key
 - GIVEN /var/lib/bind/Kexample.com.+013+12345.key containing a DNSKEY with flags 257
 - WHEN the configs module runs
-- THEN a DNSSEC entry for zone example.com, role KSK, algorithm ECDSA-P256 with status vulnerable is recorded and the matching .private file was not read
+- THEN a DNSSEC entry for zone example.com, role KSK, algorithm ECDSAP256SHA256 (classified as ECDSA-P256) with status vulnerable is recorded and the matching .private file was not read
 
 #### Scenario: RSASHA1 policy
 - GIVEN a BIND dnssec-policy with algorithm rsasha1
@@ -93,12 +103,17 @@ The scanner SHALL record DNSSEC signing algorithms of BIND (dnssec-policy and K*
 - THEN the validation entry names RSA and is prioritised as a trust anchor (P4)
 
 ### Requirement: Kubernetes TLS configuration
-The scanner SHALL record TLS settings of kube-apiserver, etcd and kubelet from kubeadm static pod manifests, the kubelet configuration and k3s/RKE2 configuration, and SHALL derive the default key exchange from the Kubernetes version (>= 1.33: X25519MLKEM768 hybrid; 1.32: X25519Kyber768Draft00 hybrid; older: classical) unless a GODEBUG setting disables the hybrid.
+The scanner SHALL record TLS settings of kube-apiserver, etcd and kubelet from kubeadm static pod manifests, the kubelet configuration and k3s/RKE2 configuration. For kube-apiserver, kubelet and k3s/RKE2 it SHALL derive the default key exchange from the Kubernetes version (>= 1.33: X25519MLKEM768 hybrid; 1.32: X25519Kyber768Draft00 hybrid; older: classical) unless a GODEBUG setting disables the hybrid.
 
 #### Scenario: Kubernetes 1.33 apiserver
 - GIVEN /etc/kubernetes/manifests/kube-apiserver.yaml with image registry.k8s.io/kube-apiserver:v1.33.2
 - WHEN the configs module runs
 - THEN the kube-apiserver TLS entry has key-exchange status hybrid and states that the key exchange was derived from the version
+
+#### Scenario: etcd key exchange not derived
+- GIVEN /etc/kubernetes/manifests/etcd.yaml with image registry.k8s.io/etcd:3.5.16-0
+- WHEN the configs module runs
+- THEN the etcd TLS entry has no derived key exchange and a flag asks for a handshake check, because etcd uses its own Go version
 
 #### Scenario: GODEBUG opt-out
 - GIVEN the same manifest with env GODEBUG value tlsmlkem=0
@@ -117,3 +132,16 @@ The scanner SHALL record the etcd secret-encryption providers of the kube-apiser
 - GIVEN kube-apiserver without --encryption-provider-config
 - WHEN the configs module runs
 - THEN an entry flags that Secrets are stored unencrypted in etcd
+
+### Requirement: Safe reading of service configuration
+The service scanners SHALL read only regular files up to 2 MiB (no FIFOs, device or socket files, also behind symlinks), SHALL never open DNSSEC .private files, and SHALL copy a PostgreSQL hba_file to raw output only when its file name starts with pg_hba.
+
+#### Scenario: FIFO named like a key file
+- GIVEN /var/lib/bind/Kx.example.+013+11111.key is a FIFO
+- WHEN the configs module runs
+- THEN the scan continues without blocking
+
+#### Scenario: hba_file redirected
+- GIVEN postgresql.conf with hba_file = '/etc/shadow'
+- WHEN the configs module runs
+- THEN no content of /etc/shadow appears in any output file

@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import stat
 
 from ..classify import classify, worst
 from .configs import _proto
@@ -25,10 +26,18 @@ from .configs import _proto
 MAX_READ = 2 * 1024 * 1024
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "ip6-localhost", "127.0.1.1"}
 TLS_OLD = re.compile(r"^(?:SSLv\d|TLSv?1(?:\.[01])?|TLS1[01]|VersionTLS1[01]|1\.[01])$", re.I)
-PASSWORD_LINE = re.compile(r"(?im)^(\s*(?:-\s*)?['\"]?-{0,2}[\w.-]*(?:pass(?:word)?|passwd|secret|token|psk)"
-                           r"[\w.-]*['\"]?(?:\s*[=:]|\s+(?=[\"'\w])))\s*\S.*$")
-INLINE_SECRET = re.compile(r"(?i)\b((?:[\w.-]*[-_.])?(?:secret|password|passwd|token|psk))(\s*[=:]\s*|\s+)"
-                           r"(\"[^\"]*\"|'[^']*'|[^\s;,}=:][^\s;,}]*)")
+SECRET_KEY = (r"(?:pass(?:word|wd|phrase)?|secret|token|psk|key[-_]?data|private[-_]?key|api[-_]?key|"
+              r"auth[-_]?(?:key|token)|masterauth|credentials?)")
+# ganze Zeile:  [- ][--]<name mit Secret-Wort>[=:]|<Leerraum> wert
+PASSWORD_LINE = re.compile(r"(?im)^([ \t]*(?:-[ \t]*)?['\"]?-{0,2}[\w.-]*%s[\w.-]*['\"]?(?:[ \t]*[=:]|[ \t]+(?=[\"'\w])))"
+                           r"[ \t]*\S.*$" % SECRET_KEY)
+# innerhalb einer Zeile:  secret "x";  password=x  --token=x
+INLINE_SECRET = re.compile(r"(?i)\b((?:[\w.-]*[-_.])?%s)([ \t]*[=:][ \t]*|[ \t]+)"
+                           r"(\"[^\"]*\"|'[^']*'|[^\s;,}=:][^\s;,}]*)" % SECRET_KEY)
+URL_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://[^\s:/@'\"]*:)[^\s@/'\"]+@", re.I)
+POSTFIX_STATIC = re.compile(r"(\bstatic:[^\s:,]+:)\S+", re.I)
+SECRET_NAME = re.compile(r"(?i)^[ \t]*-?[ \t]*name:[ \t]*['\"]?[\w.-]*(?:pass|token|secret|key|credential)[\w.-]*")
+BLOCK_SCALAR = re.compile(r"\[entfernt\]$|[:=][ \t]*[|>][-+0-9]*[ \t]*$")
 
 
 # ------------------------------------------------------------------- Hilfsfunktionen
@@ -54,22 +63,62 @@ def _glob(root, *patterns):
     return out
 
 
-def _read(path):
+def read_regular(path, limit=MAX_READ):
+    """Nur regulaere Dateien bis ``limit`` Byte lesen. FIFOs, Geraete (/dev/zero) und Sockets - auch hinter
+    Symlinks - werden nicht geoeffnet bzw. sofort verworfen (kein Haengen, kein Speicherueberlauf als root)."""
     try:
-        if os.path.islink(path) and not os.path.exists(path):
-            return None
-        if os.path.getsize(path) > MAX_READ:
-            return None
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0))
     except OSError:
         return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        data = os.read(fd, limit + 1)
+        while len(data) <= limit:
+            chunk = os.read(fd, limit + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        if len(data) > limit:
+            return None
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+_read = read_regular
 
 
 def redact(text):
-    """Passwort-/Secret-/Token-Zuweisungen entfernen, bevor eine Konfiguration nach raw/ kopiert wird
-    (my.cnf, postgresql.conf, TSIG ``secret "..."`` in named.conf, k3s ``token:``, ``--token=`` ...)."""
-    return PASSWORD_LINE.sub(r"\1 [entfernt]", INLINE_SECRET.sub(r"\1\2[entfernt]", text))
+    """Passwort-/Secret-/Token-Werte entfernen, bevor eine Konfiguration nach raw/ kopiert wird: my.cnf,
+    postgresql.conf, TSIG ``secret "..."``, k3s ``token:``/``datastore-endpoint`` (URL-Userinfo), ``--token=``,
+    Kubernetes ``name: *PASSWORD*`` + ``value:``, YAML-Blockskalare nach einem Secret-Schluessel, Postfix
+    ``static:user:pass``."""
+    out, skip_indent, hide_value = [], None, False
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        indent = len(body) - len(body.lstrip())
+        if skip_indent is not None:
+            if body.strip() and indent > skip_indent:
+                continue                       # Inhalt eines Blockskalars (secret: |)
+            skip_indent = None
+        if hide_value and re.match(r"^[ \t]*value(?:From)?:", body):
+            body = re.sub(r"^([ \t]*value:).*$", r"\1 [entfernt]", body)
+            hide_value = False
+            out.append(body + line[len(line.rstrip("\r\n")):])
+            continue
+        hide_value = bool(SECRET_NAME.match(body))
+        new = URL_USERINFO.sub(r"\1[entfernt]@", body)
+        new = POSTFIX_STATIC.sub(r"\1[entfernt]", new)
+        new = INLINE_SECRET.sub(r"\1\2[entfernt]", new)
+        new = PASSWORD_LINE.sub(r"\1 [entfernt]", new)
+        if new != body and BLOCK_SCALAR.search(body.rstrip()) and re.search(r"[|>][-+0-9]*[ \t]*$", body):
+            skip_indent = indent
+        out.append(new + line[len(line.rstrip("\r\n")):])
+    return "".join(out)
 
 
 def _save(ctx, prefix, root, path, text):
@@ -266,8 +315,12 @@ def scan_postgresql(ctx, root="/", live=None):
         if pwenc.lower() in ("on", "true"):
             pwenc = "md5"
         methods, algs, aflags, status = {}, [], [], None
-        if hba_txt is not None:
+        if hba_txt is not None and os.path.basename(hba_path).startswith("pg_hba"):
+            # hba_file kann vom (nicht-root) Datenbankbenutzer auf beliebige Dateien zeigen: nur pg_hba* kopieren
             _save(ctx, "postgresql", root, hba_path, hba_txt)
+        elif hba_txt is not None:
+            ctx.note("PostgreSQL: hba_file %s hat keinen pg_hba-Namen - nicht nach raw/ kopiert" % _host(root, hba_path))
+        if hba_txt is not None:
             for t, m in parse_pg_hba(hba_txt):
                 methods["%s/%s" % (t, m)] = methods.get("%s/%s" % (t, m), 0) + 1
                 if m == "md5":
@@ -280,12 +333,13 @@ def scan_postgresql(ctx, root="/", live=None):
                 elif m == "scram-sha-256":
                     algs.append("SCRAM-SHA-256")
                 elif m == "password":
-                    if t == "hostssl" or (t == "host" and ssl_on):
-                        aflags.append("Methode password: Klartextpasswort (nur durch TLS geschuetzt)")
+                    if t in ("hostssl", "local"):     # host erlaubt auch Verbindungen ohne TLS
+                        aflags.append("Methode password (%s): Klartextpasswort, nur durch %s geschuetzt"
+                                      % (t, "Unix-Socket" if t == "local" else "TLS"))
                         status = status or "legacy"
-                    elif t != "local":
+                    else:
                         status = "broken"
-                        aflags.append("Methode password ueber %s: Klartextpasswort ohne erzwungenes TLS" % t)
+                        aflags.append("Methode password ueber %s: Klartextpasswort, Verbindung ohne TLS moeglich" % t)
                 elif m == "trust" and t != "local":
                     aflags.append("Methode trust fuer Netzwerkverbindungen: keine Authentisierung")
         if pwenc:
@@ -597,13 +651,16 @@ def scan_knot(ctx, root="/"):
     if txt is None:
         return
     _save(ctx, "knot", root, p, txt)
-    algs = re.findall(r"(?m)^\s*algorithm:\s*([\w-]+)", txt)
+    # nur der Abschnitt policy: (key: enthaelt TSIG-Algorithmen wie hmac-sha256)
+    sections = re.split(r"(?m)^(?=[A-Za-z][\w-]*:\s*$)", txt)
+    policy = "".join(sec for sec in sections if re.match(r"policy:[ \t]*(?:\n|$)", sec))
+    algs = re.findall(r"(?m)^\s*algorithm:\s*([\w-]+)", policy)
     signing = re.search(r"(?m)^\s*dnssec-signing:\s*(on|true)", txt)
     if not (algs or signing):
         return
     if signing and not algs:
         algs = ["ecdsap256sha256"]       # Knot-Standardrichtlinie
-    sizes = re.findall(r"(?m)^\s*(?:ksk|zsk)-size:\s*(\d+)", txt)
+    sizes = re.findall(r"(?m)^\s*(?:ksk|zsk)-size:\s*(\d+)", policy)
     out = [a.upper() for a in algs] + (["RSA-%s" % min(int(s) for s in sizes)]
                                         if sizes and any(a.lower().startswith("rsa") for a in algs) else [])
     _cfg(ctx, "DNSSEC-Richtlinie (Knot DNS)", path="/etc/knot/knot.conf", protocol="dnssec", service="Knot DNS",
@@ -949,6 +1006,8 @@ def scan_kerberos(ctx, root="/", live=None):
         seen.add(os.path.realpath(kt))
         host = _host(root, kt)
         if not (live and ctx.have("klist")):
+            if live:
+                ctx.note("klist nicht installiert - enctypes der Keytab %s nicht erfasst" % host)
             _cfg(ctx, "Kerberos-Keytab %s" % host, path=host, protocol="kerberos", service="Kerberos",
                  details="enctypes nicht ermittelt (%s)" % ("klist fehlt" if live else "Dateibaum-Scan"),
                  algorithms=[])

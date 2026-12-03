@@ -34,9 +34,12 @@ Trade-off: a version table needs maintenance when Go changes defaults; it is the
 (invariant 3) and is covered by unit tests.
 
 ### D4 - Severity of "no encryption"
-TLS switched off (PostgreSQL `ssl=off`, MySQL `ssl=0`/`skip_ssl`) on a non-loopback listener and
-`password`/`md5` auth are reported with status `broken` so they become P1/P2 through the existing
-prioritisation. Loopback-only listeners without TLS are recorded with status `unknown` and a flag.
+TLS switched off (PostgreSQL `ssl=off`, MySQL `ssl=0`/`skip_ssl`) on a non-loopback listener, MD5 password
+storage and `password` (cleartext) on `host` lines (which also accept non-TLS connections) are reported with
+status `broken` so they become P1/P2 through the existing prioritisation; `password` on `hostssl`/`local` is
+`legacy`. An `md5` hba method with SCRAM-stored passwords authenticates with SCRAM (PostgreSQL behaviour), so
+it is not broken but flagged. An unset MySQL/MariaDB default plugin is a hint (status `unknown`), because the
+effective plugin is stored per user in the database. Loopback-only listeners without TLS are recorded with status `unknown` and a flag.
 Kubernetes `identity` as first (write) provider means Secrets are stored unencrypted in etcd: status
 `unknown` with a flag (not a broken *algorithm*, and P1 would overstate it next to exposed RSA-1024).
 
@@ -45,8 +48,13 @@ Kubernetes `identity` as first (write) provider means Secrets are stored unencry
 - Kerberos keytabs: `klist -k -e` (enctype names); `-K` (key bytes) is never used.
 - Kubernetes `EncryptionConfiguration`: read in memory; output contains provider type, name and key length
   (from base64 length), never the key. The file is not saved to `raw/`.
-- `pg_hba.conf`, `my.cnf`: saved to `raw/` only after removing `password=` lines (client sections can
-  contain passwords).
+- Every configuration copied to `raw/` passes `redact()`: password/secret/token/PSK/key-data assignments, TSIG
+  `secret "..."`, URL userinfo (`mysql://u:pw@`), Kubernetes `name: *PASSWORD*` + `value:`, YAML block scalars
+  after a secret key, Postfix `static:user:pass`.
+- `hba_file` can be set by the (non-root) database owner on RHEL/Arch layouts; it is parsed but copied to
+  `raw/` only when named `pg_hba*`, so it cannot be used to exfiltrate `/etc/shadow` into the scan output.
+- Files are opened non-blocking and must be regular files up to 2 MiB (FIFOs or `/dev/zero` behind a `K*.key`
+  name in a group-writable key directory cannot hang the root scan or exhaust memory).
 
 ### D6 - Minimal YAML without dependencies
 Manifests and kubelet/k3s configs are parsed line-wise for the few keys needed (`- --flag=value`,
@@ -58,7 +66,7 @@ Manifests and kubelet/k3s configs are parsed line-wise for the few keys needed (
 |---|---|---|
 | `postconf` | effective Postfix values incl. defaults | parse `/etc/postfix/main.cf` (explicit values only) + note |
 | `openssl ciphers` | resolve cipher-string macros | raw cipher list is reported |
-| `klist` | keytab enctypes | keytab listed without enctypes + note |
+| `klist` | keytab enctypes | keytab listed without enctypes; note on the live host |
 | `kubelet --version` | Kubernetes version when no manifest image tag | key exchange not derived + note |
 
 ## Risks
