@@ -39,7 +39,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | 0006-cbom-diff | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0006-cbom-diff/`, PR #8, review gates (security, spec/E2E, correctness: 8 findings fixed); also fixes CBOM depending on PYTHONHASHSEED | `pqc-inventory diff ALT NEU`: migrated/improved/regressed/new/removed, exit 1 on regression (CI gate), Markdown de/en + JSON |
 | 0007-sarif-html-output | Shipped | inventory-output | `openspec/changes/archive/2026-12-03-0007-sarif-html-output/`, PR #10, review gates (correctness, security, spec, browser: 12 findings fixed, incl. 2 pre-existing: non-UTF-8 file names aborted the scan, line breaks in host values split report rows) | SARIF for code-scanning dashboards, single-file HTML report |
 | 0014-output-i18n-followups | Planned | inventory-output | | From 0005 out of scope: English text layer for CBOM properties (`pqc:recommendation`, priority reasons) and an explicit `--lang auto` |
-| 0015-sarif-cwe-taxonomy | Planned | inventory-output | | From 0007 out of scope: CWE taxonomy (`run.taxonomies`) for SARIF rules, rule ids unchanged |
+| 0015-sarif-cwe-taxonomy | In flight | inventory-output | | From 0007 out of scope: CWE taxonomy (`run.taxonomies`) for SARIF rules, rule ids unchanged |
 
 ## Phase 3 - Coverage
 
