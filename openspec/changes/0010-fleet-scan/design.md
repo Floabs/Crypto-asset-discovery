@@ -30,6 +30,13 @@ extracts CBOMs; the merge reuses its loader helpers.
    other component points to `algo:<name>` and splitting them would break those references. Different content
    means different classification rules (tool versions); the variant with the worst status wins and a caveat names
    the algorithm.
+   **Host-specific usage is not identity.** Some properties describe how a host uses a component, not the component:
+   on algorithms `pqc:found_by`, `pqc:raw_names` and `algorithmProperties.implementationPlatform`, on libraries
+   `pqc:linked_by_binaries` and `pqc:loaded_by_processes`. They are left out of the identity and combined (union,
+   sum for the binary count; platform = the common value, else `generic`). Without this every real fleet reported
+   false algorithm conflicts and split every library per host (found by the review gate). Algorithms used by a
+   finding on a host (found_by other than `library`) list those hosts in `pqc:used_on_hosts`; the report separates
+   algorithms in use from algorithms only offered by libraries, like the per-host report.
 5. **Provenance in three places.** (a) Each host is a component `type: operating-system`, bom-ref `host:<label>`,
    with the source host properties plus `pqcinv:scan-timestamp`, `pqcinv:tool-version`, `pqcinv:source-serial`.
    (b) A dependency `host:<label> dependsOn` every non-algorithm component found on that host - the CycloneDX way to
@@ -58,8 +65,11 @@ extracts CBOMs; the merge reuses its loader helpers.
     input validates against CycloneDX 1.6, the merge does too (tested with real scans and with hostile but
     schema-valid values).
 11. **Output directory.** Default `./pqc-inventory-fleet-<date>`, like the scan. The merge refuses an output
-    directory that is an input scan directory (it would overwrite that host's CBOM). Existing files of a previous
-    merge are overwritten.
+    directory that would overwrite an input (also a scan subdirectory of an expanded parent directory) and an output
+    directory equal to an expanded parent directory (its fleet CBOM would turn the parent into a "scan" for later
+    runs). A subdirectory that holds an earlier fleet output is skipped silently when it is the output directory and
+    with a caveat otherwise. The same file reached by several paths (realpath) counts once without caveat; different
+    files with identical content count once with a caveat.
 12. **Language.** `--lang de|en` for report.md; texts live in `pqcinv/i18n.py` (UI) with German as message id, so the
     i18n coverage test checks them. Priority reasons from the scans go through `Translator.text` like in 0006.
     cbom.cdx.json and summary.json are language-neutral.

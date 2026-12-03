@@ -27,7 +27,10 @@ EXIT_OK, EXIT_P1, EXIT_ERROR = 0, 1, 2
 CBOM = "cbom.cdx.json"
 OUTPUTS = (CBOM, "report.md", "summary.json")
 FLEET_PROP = "pqcinv:fleet-hosts"
-OWN_PROPS = ("pqc:hosts", "pqc:host_count", "pqc:occurrences_omitted")
+OWN_PROPS = ("pqc:hosts", "pqc:host_count", "pqc:occurrences_omitted", "pqc:used_on_hosts")
+# Eigenschaften, die je Host verschieden sind und nicht zur Identitaet gehoeren: (Zusammenfassung, Obergrenze)
+USAGE = {"algorithm": {"pqc:found_by": ("union", 50), "pqc:raw_names": ("union", 20)},
+         "library": {"pqc:linked_by_binaries": ("sum", None), "pqc:loaded_by_processes": ("union", 30)}}
 MAX_OCCURRENCES = 1000          # Fundorte je zusammengefuehrter Komponente (design.md, Entscheidung 5)
 MAX_ROWS = 200                  # Zeilen je Prioritaet im Report (design.md, Entscheidung 8)
 PRIOS = ("P1", "P2", "P3", "P4", "OK")
@@ -36,10 +39,13 @@ UUID_NS = uuid.UUID("6f1c3c52-7d0e-5a4b-9a51-0e6a1f2b0010")
 E_MISSING = "Datei oder Verzeichnis nicht gefunden: %s"
 E_NOSCANS = "Keine Scans in %s (weder cbom.cdx.json noch Unterverzeichnisse mit cbom.cdx.json)"
 E_JSON = "Keine gueltige JSON-Datei: %s (%s)"
+E_DIR = "Verzeichnis nicht lesbar: %s (%s)"
 E_NOTCDX = "Keine CycloneDX-BOM: %s"
 E_SHAPE = "Unerwarteter Aufbau der CBOM %s: Feld %s"
 E_FOREIGN = "Keine CBOM von pqc-inventory (metadata.tools nennt pqc-inventory nicht): %s"
 E_FLEET = "%s ist bereits eine zusammengefuehrte Flotten-CBOM; bitte die einzelnen Scans angeben"
+E_OUT_PARENT = ("Das Ausgabeverzeichnis %s ist zugleich das Verzeichnis mit den Scan-Unterverzeichnissen; eine Flotten-CBOM "
+                "dort wuerde spaetere Laeufe stoeren. Unterverzeichnis oder anderes Verzeichnis mit -o waehlen")
 E_OUT = "Das Ausgabeverzeichnis %s enthaelt die Eingabe %s und wuerde sie ueberschreiben; anderes Verzeichnis mit -o waehlen"
 
 
@@ -50,33 +56,49 @@ class InputError(Exception):
 # ------------------------------------------------------------------------------------------------ Einlesen
 def resolve_inputs(paths, out):
     """Argumente -> [(CBOM-Datei, aus Verzeichnis-Expansion?)]. Ein Verzeichnis ohne cbom.cdx.json wird um seine direkten
-    Unterverzeichnisse mit cbom.cdx.json erweitert (nicht rekursiv, sortiert, ohne das Ausgabeverzeichnis)."""
+    Unterverzeichnisse mit cbom.cdx.json erweitert (nicht rekursiv, sortiert). Dieselbe Datei auf mehreren Wegen zaehlt
+    einmal. Das Ausgabeverzeichnis darf keine Eingabe ueberschreiben (design.md, Entscheidung 11)."""
     out_real = os.path.realpath(out)
-    found = []
+    outs = {os.path.realpath(os.path.join(out, n)) for n in OUTPUTS}
+    found, seen = [], set()
     for p in paths:
         if os.path.isfile(p):
-            found.append((p, False))
+            cands = [(p, False)]
         elif os.path.isdir(p):
             f = os.path.join(p, CBOM)
             if os.path.isfile(f):
-                found.append((f, False))
-                continue
-            try:
-                names = sorted(os.listdir(p))
-            except OSError as ex:
-                raise InputError(E_JSON, p, ex.strerror or str(ex))
-            subs = [os.path.join(p, n, CBOM) for n in names
-                    if os.path.isfile(os.path.join(p, n, CBOM)) and os.path.realpath(os.path.join(p, n)) != out_real]
-            if not subs:
-                raise InputError(E_NOSCANS, p)
-            found += [(s, True) for s in subs]
+                cands = [(f, False)]
+            else:
+                if os.path.realpath(p) == out_real:
+                    raise InputError(E_OUT_PARENT, out)
+                try:
+                    names = sorted(os.listdir(p))
+                except OSError as ex:
+                    raise InputError(E_DIR, p, ex.strerror or str(ex))
+                cands = [(os.path.join(p, n, CBOM), True) for n in names if os.path.isfile(os.path.join(p, n, CBOM))]
+                if not cands:
+                    raise InputError(E_NOSCANS, p)
         else:
             raise InputError(E_MISSING, p)
-    outs = {os.path.realpath(os.path.join(out, n)) for n in OUTPUTS}
-    for f, _ in found:
-        if os.path.realpath(f) in outs:
-            raise InputError(E_OUT, out, f)
+        for f, expanded in cands:
+            real = os.path.realpath(f)
+            if real in outs:
+                # eine frueher in dieses Verzeichnis geschriebene Flotten-CBOM ist die eigene Ausgabe; alles andere waere
+                # ein Scan, den die Zusammenfuehrung ueberschreiben wuerde
+                if expanded and _own_output(f):
+                    continue
+                raise InputError(E_OUT, out, f)
+            if real not in seen:
+                seen.add(real)
+                found.append((f, expanded))
     return found
+
+
+def _own_output(path):
+    try:
+        return is_fleet(_read(path))
+    except (InputError, AttributeError, TypeError, KeyError):
+        return False
 
 
 def _read(path):
@@ -258,30 +280,51 @@ def _worst(variants):
 
 def merge(scans, caveats, name="fleet"):
     """Gepruefte Scans -> (CBOM, Kennzahlen-Dokument). Reine Funktion der Eingaben."""
-    variants = {}       # (ref, canon) -> {"comp", "hosts", "occ", "first"}; fuer Algorithmen canon = None
+    variants = {}       # (ref, canon) -> {"comp", "hosts", "occ", "first", "usage"}; fuer Algorithmen canon = None
     algo_forms = {}     # ref -> {canon: comp}
     order = []          # Schluessel in Reihenfolge des ersten Auftretens (Host-Reihenfolge, dann CBOM-Reihenfolge)
     host_keys = {}      # label -> {ref: [Schluessel]}
     for s in scans:
         keys = host_keys.setdefault(s.label, {})
         for c in s.bom.get("components") or []:
+            cat = _category(c)
+            spec = USAGE.get(cat, {})
             body = {k: v for k, v in c.items() if k != "evidence"}
-            body["properties"] = [p for p in c.get("properties") or [] if p["name"] not in OWN_PROPS]
+            # Nutzung je Host (Fundquellen, linkende Binaries, Plattform) gehoert nicht zur Identitaet: zusammenfassen
+            # statt vergleichen (design.md, Entscheidung 4)
+            usage = {p["name"]: p.get("value", "") for p in c.get("properties") or [] if p["name"] in spec}
+            body["properties"] = [p for p in c.get("properties") or [] if p["name"] not in OWN_PROPS
+                                  and p["name"] not in spec]
             if not body["properties"]:
                 del body["properties"]
+            platform = None
+            if cat == "algorithm":
+                ap = (body.get("cryptoProperties") or {}).get("algorithmProperties")
+                if isinstance(ap, dict) and "implementationPlatform" in ap:
+                    platform = ap["implementationPlatform"]
+                    ap = {k: v for k, v in ap.items() if k != "implementationPlatform"}
+                    body["cryptoProperties"] = dict(body["cryptoProperties"], algorithmProperties=ap)
             canon = _canon(body)
             ref = c["bom-ref"]
-            if _is_algorithm(c):
+            if cat == "algorithm":
                 algo_forms.setdefault(ref, {})[canon] = body
                 key = (ref, None)
             else:
                 key = (ref, canon)
             v = variants.get(key)
             if v is None:
-                v = variants[key] = {"comp": body, "hosts": [], "occ": set(), "first": s.label}
+                v = variants[key] = {"comp": body, "hosts": [], "occ": set(), "first": s.label,
+                                     "usage": {k: [] for k in spec}, "used_on": [], "platforms": set()}
                 order.append(key)
             if s.label not in v["hosts"]:
                 v["hosts"].append(s.label)
+            for k, val in usage.items():
+                v["usage"][k].append(val)
+            if "pqc:found_by" in usage and set(usage["pqc:found_by"].split(", ")) - {"library", ""} \
+                    and s.label not in v["used_on"]:
+                v["used_on"].append(s.label)
+            if platform is not None:
+                v["platforms"].add(str(platform))
             for o in (c.get("evidence") or {}).get("occurrences") or []:
                 if o.get("location"):
                     v["occ"].add((s.label, o["location"]))
@@ -290,11 +333,36 @@ def merge(scans, caveats, name="fleet"):
 
     conflicts = []
     for ref, forms in sorted(algo_forms.items()):
+        v = variants[(ref, None)]
+        v["comp"] = _worst(sorted(forms.items()))[1]
         if len(forms) > 1:
-            variants[(ref, None)]["comp"] = _worst(sorted(forms.items()))[1]
-            conflicts.append(variants[(ref, None)]["comp"].get("name") or ref)
+            conflicts.append(v["comp"].get("name") or ref)
+        if v["platforms"]:
+            # eine Plattform fuer alle Hosts, sonst "generic" (CycloneDX-1.6-Enum)
+            plat = v["platforms"].pop() if len(v["platforms"]) == 1 else "generic"
+            cp = v["comp"]["cryptoProperties"]
+            v["comp"] = dict(v["comp"], cryptoProperties=dict(
+                cp, algorithmProperties=dict(cp["algorithmProperties"], implementationPlatform=plat)))
     if conflicts:
         caveats.append({"code": "algorithm_conflict", "names": sorted(conflicts)})
+    for key in order:
+        v = variants[key]
+        extra = []
+        for k, (how, cap) in sorted(USAGE.get(_category(v["comp"]), {}).items()):
+            vals = v["usage"].get(k) or []
+            if not vals:
+                continue
+            if how == "sum":
+                total = sum(int(x) for x in vals if x.isdigit())
+                extra.append({"name": k, "value": str(total)})
+            else:
+                items = sorted({x for val in vals for x in val.split(", ") if x})
+                if items:
+                    extra.append({"name": k, "value": ", ".join(items[:cap])})
+        if v["used_on"]:
+            extra.append({"name": "pqc:used_on_hosts", "value": ", ".join(v["used_on"])})
+        if extra:
+            v["comp"] = dict(v["comp"], properties=list(v["comp"].get("properties", [])) + extra)
 
     # bom-refs vergeben (design.md, Entscheidungen 4 und 6): erste Variante behaelt die Original-ref
     used = {ref for ref, _ in order}
@@ -419,6 +487,7 @@ def _summary(scans, comps, caveats, name):
     fleet = {"hosts": len(scans), "findings": len(findings),
              "finding_instances": sum(int(_props(c)["pqc:host_count"]) for c in findings),
              "algorithms": sum(1 for c in comps if _category(c) == "algorithm"),
+             "algorithms_in_use": sum(1 for c in comps if _category(c) == "algorithm" and _used_on(c)),
              "libraries": sum(1 for c in comps if _category(c) == "library"),
              "by_priority": by, "hosts_with_p1": sum(1 for h in hosts if h["by_priority"]["P1"])}
     return {"format": FORMAT, "format_version": FORMAT_VERSION, "tool_version": __version__, "name": name,
@@ -426,9 +495,15 @@ def _summary(scans, comps, caveats, name):
 
 
 # ------------------------------------------------------------------------------------------------ Report
-def _hosts_cell(c, limit=5):
-    hosts = [h for h in _props(c)["pqc:hosts"].split(", ")] if _props(c).get("pqc:hosts") else []
-    n = int(_props(c).get("pqc:host_count") or len(hosts))
+def _used_on(c):
+    v = _props(c).get("pqc:used_on_hosts")
+    return v.split(", ") if v else []
+
+
+def _hosts_cell(c, limit=5, key="pqc:hosts"):
+    p = _props(c)
+    hosts = p[key].split(", ") if p.get(key) else []
+    n = int(p.get("pqc:host_count") or len(hosts)) if key == "pqc:hosts" else len(hosts)
     shown = ", ".join(hosts[:limit])
     return "%d: %s%s" % (n, shown, " +%d" % (n - limit) if n > limit else "")
 
@@ -470,7 +545,8 @@ def to_markdown(bom, doc, lang=DEFAULT_LANG):
     L += _table([t("Eigenschaft"), t("Wert")], [
         [t("Hosts"), f["hosts"]], [t("Fundstellen (eindeutig)"), f["findings"]],
         [t("Fundstellen auf allen Hosts zusammen"), f["finding_instances"]],
-        [t("Hosts mit P1-Fundstellen"), f["hosts_with_p1"]], [t("Verfahren"), f["algorithms"]],
+        [t("Hosts mit P1-Fundstellen"), f["hosts_with_p1"]], [t("Verfahren in Verwendung"), f["algorithms_in_use"]],
+        [t("Verfahren insgesamt (inkl. nur von Bibliotheken angeboten)"), f["algorithms"]],
         [t("Bibliotheken (je Version)"), f["libraries"]], [t("Werkzeug"), "pqc-inventory %s (merge)" % doc["tool_version"]]])
     L += ["", t("**%d P1-Fundstelle(n)** in der Flotte - Exit-Code 1.", f["by_priority"]["P1"]) if f["by_priority"]["P1"]
           else t("**Keine P1-Fundstelle** in der Flotte - Exit-Code 0.")]
@@ -505,12 +581,17 @@ def to_markdown(bom, doc, lang=DEFAULT_LANG):
         L += ["", t("Keine Fundstellen mit Prioritaet P1 bis P4.")]
     algos = sorted((c for c in bom["components"] if _category(c) == "algorithm"),
                    key=lambda c: (-STATUS_SEV.get(_props(c).get("pqc:status") or "unknown", 2),
-                                  -int(_props(c).get("pqc:host_count") or 0), c.get("name") or ""))
-    if algos:
-        L += ["", "## %s (%d)" % (t("Verfahren in der Flotte"), len(algos)), ""]
-        L += _table([t("Verfahren"), t("Status"), t("Basis"), t("Hosts")],
-                    [[c.get("name"), _st(_props(c).get("pqc:status") or "unknown", t),
-                      _basis(_props(c).get("pqc:math_basis"), t), _hosts_cell(c)] for c in algos])
+                                  -len(_used_on(c)), -int(_props(c).get("pqc:host_count") or 0), c.get("name") or ""))
+    used = [c for c in algos if _used_on(c)]
+    offered = [c for c in algos if not _used_on(c)]
+    for title, rows, hosts in (("Verfahren in Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)",
+                                used, lambda c: _hosts_cell(c, key="pqc:used_on_hosts")),
+                               ("Nur von Bibliotheken angebotene Verfahren", offered, _hosts_cell)):
+        if rows:
+            L += ["", "## %s (%d)" % (t(title), len(rows)), ""]
+            L += _table([t("Verfahren"), t("Status"), t("Basis"), t("Hosts")],
+                        [[c.get("name"), _st(_props(c).get("pqc:status") or "unknown", t),
+                          _basis(_props(c).get("pqc:math_basis"), t), hosts(c)] for c in rows])
     libs = sorted((c for c in bom["components"] if _category(c) == "library"),
                   key=lambda c: (c.get("name") or "", c.get("version") or "", c["bom-ref"]))
     if libs:

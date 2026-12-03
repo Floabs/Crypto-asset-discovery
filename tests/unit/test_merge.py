@@ -252,7 +252,7 @@ def test_report_languages_have_same_structure():
 
 def test_error_messages_are_translated():
     for k in (merge.E_MISSING, merge.E_NOSCANS, merge.E_JSON, merge.E_NOTCDX, merge.E_SHAPE, merge.E_FOREIGN,
-              merge.E_FLEET, merge.E_OUT):
+              merge.E_FLEET, merge.E_OUT, merge.E_OUT_PARENT, merge.E_DIR):
         assert k in i18n.UI and k.count("%s") == i18n.UI[k].count("%s")
 
 
@@ -416,3 +416,101 @@ def test_end_to_end_real_scans(tmp_path):
     r = subprocess.run([sys.executable, "-m", "pqcinv", "diff", str(tmp_path / "out"), str(tmp_path / "out")],
                        cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ------------------------------------------------------------------------------------------------ review findings
+def test_cli_refuses_scan_subdirectory_and_parent_as_output(tmp_path):
+    fleet = tmp_path / "fleet"
+    a = write(fleet / "a", bom(BASE, "a", serial=1))
+    write(fleet / "b", bom(BASE, "b", serial=2))
+    before = (a / "cbom.cdx.json").read_bytes()
+    r = cli(fleet, "-o", fleet / "a")
+    assert r.returncode == 2 and "ueberschreiben" in r.stderr, r.stdout + r.stderr
+    assert (a / "cbom.cdx.json").read_bytes() == before and not (a / "report.md").exists()
+    r = cli(fleet, "-o", fleet)
+    assert r.returncode == 2 and "Scan-Unterverzeichnissen" in r.stderr and not (fleet / "cbom.cdx.json").exists()
+
+
+def test_same_file_by_several_paths_counts_once_without_caveat(tmp_path):
+    a = write(tmp_path / "a", bom(BASE, "a", serial=1))
+    r = cli(a, a / "cbom.cdx.json", str(a) + "/", tmp_path / "a" / ".." / "a", "-o", tmp_path / "out")
+    assert r.returncode == 0, r.stderr
+    doc = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert doc["fleet"]["hosts"] == 1 and doc["caveats"] == []
+
+
+def _alg(name, found_by, status="vulnerable"):
+    a = algo(name, status)
+    a["properties"] += [{"name": "pqc:found_by", "value": found_by}, {"name": "pqc:raw_names", "value": name.lower()}]
+    return a
+
+
+def test_algorithm_usage_is_merged_not_a_conflict():
+    b, doc = scans(bom([CA, _alg("RSA-2048", "library, private-key")], "a", serial=1),
+                   bom([CA, _alg("RSA-2048", "certificate, library")], "b", serial=2),
+                   bom([CA, _alg("RSA-2048", "library")], "c", serial=3))
+    a = props(comp(b, "algo:RSA-2048"))
+    assert not [c for c in doc["caveats"] if c["code"] == "algorithm_conflict"]
+    assert a["pqc:found_by"] == "certificate, library, private-key" and a["pqc:used_on_hosts"] == "a, b"
+    assert doc["fleet"]["algorithms_in_use"] == 1
+    md = merge.to_markdown(b, doc, "en")
+    assert "## Algorithms in use (keys, certificates, protocols, binaries, configurations) (1)" in md
+    assert "| RSA-2048 | 🔴 quantum-vulnerable | " in md and "| 2: a, b |" in md
+
+
+def test_used_algorithms_are_listed_before_offered_ones():
+    b, doc = scans(bom([CA, _alg("MD5", "library", "broken"), _alg("RSA-1024", "private-key", "broken")], "a"))
+    md = merge.to_markdown(b, doc)
+    used, offered = md.split("## Nur von Bibliotheken angebotene Verfahren (1)")
+    assert "RSA-1024" in used and "MD5" not in used and "MD5" in offered
+
+
+def test_host_components_carry_scan_metadata():
+    b, _ = scans(bom(BASE, "a", ts="2026-12-01T10:00:00Z", version="0.1.0", serial=7))
+    h = props(comp(b, "host:a"))
+    assert h["pqcinv:scan-timestamp"] == "2026-12-01T10:00:00Z" and h["pqcinv:tool-version"] == "0.1.0"
+    assert h["pqcinv:source-serial"].endswith("000000000007") and h["scan:root"] == "true"
+    assert "pqcinv:host-label" not in h
+
+
+def test_mixed_root_with_unknown_root_flag():
+    unknown = bom(BASE, "b", serial=2)
+    unknown["metadata"]["component"]["properties"] = []
+    _, doc = scans(bom(BASE, "a", serial=1), unknown)
+    assert {"code": "mixed_root", "without_root": ["b"]} in doc["caveats"]
+
+
+def test_default_output_directory(tmp_path):
+    a = write(tmp_path / "a", bom(BASE, "a"))
+    r = subprocess.run([sys.executable, "-m", "pqcinv", "merge", str(a)], cwd=str(a), capture_output=True, text=True,
+                       env=dict(os.environ, PYTHONPATH=ROOT), timeout=120)
+    outs = [d for d in os.listdir(str(tmp_path / "a")) if d.startswith("pqc-inventory-fleet-")]
+    assert r.returncode == 0 and len(outs) == 1, r.stderr
+    assert re.match(r"pqc-inventory-fleet-\d{8}-\d{6}$", outs[0])
+
+
+def test_library_usage_counts_do_not_split_variants():
+    def l(linked, procs):
+        c = lib("OpenSSL", "3.0.13")
+        c["properties"] += [{"name": "pqc:linked_by_binaries", "value": linked},
+                            {"name": "pqc:loaded_by_processes", "value": procs}]
+        return c
+    b, doc = scans(bom([l("12", "sshd, nginx")], "a", serial=1), bom([l("30", "sshd")], "b", serial=2))
+    libs = [c for c in b["components"] if c["type"] == "library"]
+    assert len(libs) == 1 and doc["fleet"]["libraries"] == 1
+    p = props(libs[0])
+    assert p["pqc:linked_by_binaries"] == "42" and p["pqc:loaded_by_processes"] == "nginx, sshd"
+    assert p["pqc:host_count"] == "2"
+
+
+def test_mixed_architectures_are_no_algorithm_conflict():
+    arm = algo("X25519")
+    arm["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] = "armv8-a"
+    x86 = algo("X25519")
+    x86["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] = "x86_64"
+    b, doc = scans(bom([CA, x86], "a", serial=1), bom([CA, arm], "b", serial=2))
+    assert not [c for c in doc["caveats"] if c["code"] == "algorithm_conflict"]
+    assert comp(b, "algo:X25519")["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] == "generic"
+    validate(b)
+    b, _ = scans(bom([CA, arm], "a", serial=1), bom([CA, arm], "b", serial=2))
+    assert comp(b, "algo:X25519")["cryptoProperties"]["algorithmProperties"]["implementationPlatform"] == "armv8-a"

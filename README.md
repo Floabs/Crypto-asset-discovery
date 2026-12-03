@@ -185,8 +185,10 @@ Unterverzeichnisse Scans sind. Ergebnis in `-o DIR` (Standard `./pqc-inventory-f
   Verfahren und Bibliotheken über alle Hosts.
 - `summary.json`: sprachneutrale Kennzahlen je Host und für die Flotte.
 
-Gleiche Eingabe doppelt, mehrere Scans mit demselben Hostnamen (`name#2`), unterschiedliche Werkzeugversionen und
-Scans mit/ohne root werden als Einschränkung genannt. Die Reihenfolge der Argumente ändert nichts an der Ausgabe.
+Gleiche Eingabe doppelt, mehrere Scans mit demselben Hostnamen (`name#2`), unterschiedliche Werkzeugversionen,
+Scans mit/ohne root und auf verschiedenen Hosts unterschiedlich eingestufte Verfahren (es gilt die schlechteste
+Einstufung) werden als Einschränkung genannt. Verfahren werden getrennt nach *in Verwendung* (mit den Hosts, auf denen
+sie genutzt werden) und *nur von Bibliotheken angeboten* aufgeführt. Die Reihenfolge der Argumente ändert nichts an der Ausgabe.
 Exit-Code `0` = keine P1-Fundstelle in der Flotte, `1` = mindestens eine, `2` = Aufruf- oder Eingabefehler (z. B.
 keine CBOM von pqc-inventory, bereits zusammengeführte Flotten-CBOM, Ausgabeverzeichnis = Eingabe).
 

@@ -731,7 +731,14 @@ UI = {
     "PQC-faehig": "PQC capable",
     "Scan-Zeitpunkt": "Scan time",
     "Als root gescannt": "Scanned as root",
-    "Verfahren in der Flotte": "Algorithms in the fleet",
+    "Verfahren in Verwendung": "Algorithms in use",
+    "Verzeichnis nicht lesbar: %s (%s)": "Directory not readable: %s (%s)",
+    "Verfahren insgesamt (inkl. nur von Bibliotheken angeboten)": "Algorithms in total (incl. only offered by libraries)",
+    "Verfahren in Verwendung (Schluessel, Zertifikate, Protokolle, Binaries, Konfigurationen)":
+        "Algorithms in use (keys, certificates, protocols, binaries, configurations)",
+    "Nur von Bibliotheken angebotene Verfahren": "Algorithms only offered by libraries",
+    "Das Ausgabeverzeichnis %s ist zugleich das Verzeichnis mit den Scan-Unterverzeichnissen; eine Flotten-CBOM dort wuerde spaetere Laeufe stoeren. Unterverzeichnis oder anderes Verzeichnis mit -o waehlen":
+        "The output directory %s is also the directory with the scan subdirectories; a fleet CBOM there would disturb later runs. Choose a subdirectory or another directory with -o",
     "Bibliotheken in der Flotte": "Libraries in the fleet",
     "Datei oder Verzeichnis nicht gefunden: %s": "File or directory not found: %s",
     "Keine Scans in %s (weder cbom.cdx.json noch Unterverzeichnisse mit cbom.cdx.json)":
