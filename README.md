@@ -1,5 +1,7 @@
 # pqc-inventory
 
+[![ci](https://github.com/Floabs/Crypto-asset-discovery/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Floabs/Crypto-asset-discovery/actions/workflows/ci.yml)
+
 Deterministisches Open-Source-Werkzeug (Python-Standardbibliothek + POSIX-sh, **keine KI zur Laufzeit**), das auf
 Linux-Hosts ein strukturiertes **Krypto-Inventar** erstellt,
 jede Fundstelle hinsichtlich **Quantensicherheit** einstuft und das Ergebnis als **CycloneDX-1.6-CBOM** sowie als

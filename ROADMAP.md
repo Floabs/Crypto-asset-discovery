@@ -29,7 +29,7 @@ not started · `Blocked` waiting on an open question · `Deferred` accepted, not
 | 0001-multi-distro-support | Shipped | host-platform-support, crypto-library-discovery, key-material-inventory, runtime-crypto-probing, secret-detection, inventory-output | `openspec/changes/archive/2026-12-03-0001-multi-distro-support/`, PR #4, CI 14/14 green | RHEL/Fedora, SUSE, Arch, Alpine: package DB backends, installer per package manager, container E2E tests per distribution (`tests/unit`, `tests/distro`) |
 | 0002-lattice-confidence-classification | Shipped | quantum-risk-classification, inventory-output | PR #3, `openspec/changes/archive/2026-12-03-0002-lattice-confidence-classification/`, `docs/pqc-vertrauenslage.md` | Nov/Dec 2026 lattice results + NSA advisory: tag math family, flag reduced margin for low lattice levels, recommend highest level, cross-family hybrids and hash-based signatures for long-lived keys |
 | 0003-contribution-standard | Shipped | (process, no spec delta) | PR #2, `openspec/changes/archive/2026-12-03-0003-contribution-standard/` | CONTRIBUTING.md, AGENTS.md and change-proposal issue template so agents can propose changes via `openspec explore` |
-| 0004-ci-pipeline | Planned | (process) | | GitHub Actions: pytest + distro matrix + CBOM schema validation on every PR |
+| 0004-ci-pipeline | In flight | (process) | `openspec/changes/0004-ci-pipeline/` | GitHub Actions: pytest + distro matrix + CBOM schema validation on every PR |
 
 ## Phase 2 - Output and comparison
 
