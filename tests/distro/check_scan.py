@@ -73,6 +73,31 @@ check("Ed25519 SSH key found", any("ED25519" in r["algorithms"].upper() for r in
 sec = [r for r in rows if r["kind"] == "secret" and r["path"] == "/srv/e2e/app/.env"]
 check("secrets in .env found", len(sec) >= 2, str(sec))
 
+# 0009 service configuration fixtures (tests/distro/service-fixtures.sh)
+SERVICE_SECRETS = ("E2eMyCnfClientPw0009", "E2eDnssecPrivate0009", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+svc = {r["name"]: r for r in rows if r["kind"] in ("protocol", "config")}
+
+
+def svc_row(prefix):
+    hits = [r for n, r in svc.items() if n.startswith(prefix)]
+    return hits[0] if hits else {}
+
+
+pg = svc_row("PostgreSQL 16 TLS")
+check("PostgreSQL 16 TLS default curve prime256v1", "prime256v1" in pg.get("algorithms", ""), str(pg))
+pga = svc_row("PostgreSQL 16 Authentisierung")
+check("PostgreSQL md5 auth found", "MD5" in pga.get("algorithms", ""), str(pga))
+my = svc_row("MySQL TLS")
+check("MySQL tls_kex hybrid group", "MLKEM768" in my.get("algorithms", ""), str(my))
+dk = svc_row("DNSSEC-Schluessel e2e.example KSK")
+check("DNSSEC ECDSA key file", "ECDSAP256SHA256" in dk.get("algorithms", ""), str(dk))
+k8 = svc_row("kube-apiserver TLS")
+check("kube-apiserver 1.33 hybrid key exchange derived", "MLKEM768" in k8.get("algorithms", ""), str(k8))
+enc = svc_row("etcd-Verschluesselung secrets")
+check("etcd secret encryption AES-256-CBC", "AES-256-CBC" in enc.get("algorithms", ""), str(enc))
+kdc = svc_row("Kerberos KDC")
+check("Kerberos KDC RC4 enctype", "arcfour-hmac" in kdc.get("algorithms", ""), str(kdc))
+
 leaks = []
 for dp, _, fns in os.walk(OUT):
     for fn in fns:
@@ -81,7 +106,8 @@ for dp, _, fns in os.walk(OUT):
                 t = f.read()
         except OSError:
             continue
-        if "E2eS3cretValue" in t or "AKIAE2ETESTE2ETEST77" in t or "BEGIN PRIVATE KEY" in t:
+        if "E2eS3cretValue" in t or "AKIAE2ETESTE2ETEST77" in t or "BEGIN PRIVATE KEY" in t or \
+                any(m in t for m in SERVICE_SECRETS):
             leaks.append(os.path.relpath(os.path.join(dp, fn), OUT))
 check("no secret or private key material in output", not leaks, str(leaks))
 

@@ -27,6 +27,9 @@ chmod 0600 /etc/e2e-tls/server.key
 ssh-keygen -q -t ed25519 -N "" -C e2e -f /root/.ssh/id_ed25519
 printf 'AWS_ACCESS_KEY_ID=AKIAE2ETESTE2ETEST77\nDB_PASSWORD=E2eS3cretValue!\n' > /srv/e2e/app/.env
 
+step "service config fixtures (0009: databases, DNSSEC, Kubernetes, Kerberos KDC)"
+sh /src/tests/distro/service-fixtures.sh
+
 step "scan as root"
 rc=0
 pqc-inventory -o /out/scan ${PQC_E2E_SCAN_ARGS:-} || rc=$?
