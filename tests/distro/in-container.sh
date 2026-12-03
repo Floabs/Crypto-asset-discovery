@@ -74,10 +74,12 @@ fi
 echo "diff checks passed"
 
 step "merge: fleet of several scans (0010)"
-# /out/scan, diff-a and diff-b share the host name -> labels + caveat; diff-a is passed twice -> duplicate caveat;
+# /out/scan, diff-a and diff-b share the host name -> labels + caveat; a copy of diff-a -> duplicate caveat
+# (the same path twice is counted once silently);
 # diff-b's world-readable 1024-bit key (P1) must reach the fleet CBOM, attributed to diff-b's label.
 # run.sh validates /out/fleet/cbom.cdx.json against CycloneDX 1.6 on the runner.
-mrc=0; pqc-inventory merge /out/scan /out/diff-a /out/diff-b /out/diff-a -o /out/fleet >/dev/null || mrc=$?
+cp -R /out/diff-a /out/diff-a-copy
+mrc=0; pqc-inventory merge /out/scan /out/diff-a /out/diff-b /out/diff-a-copy /out/diff-a -o /out/fleet >/dev/null || mrc=$?
 [ "$mrc" -eq 1 ] || { echo "FAIL: merge with a P1 key exited $mrc, expected 1"; exit 1; }
 "$PY" - <<'PYEOF' || exit 1
 import json
