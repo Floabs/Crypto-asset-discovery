@@ -18,8 +18,8 @@
 
 - [x] 3.1 English catalogue entries for every new text (test_i18n coverage)
 - [x] 3.2 Distro E2E fixtures (`service-fixtures.sh`) and assertions (`check_scan.py`) incl. fixture secrets in the leak check
-- [ ] 3.3 CI green on the pull request (lint, unit 3.8-3.14, distro matrix)
+- [x] 3.3 CI green on the pull request (lint, unit 3.8-3.14, distro matrix)
 
 ## 4. Roadmap
 
-- [ ] 4.1 Update the ROADMAP.md row for 0011 (status + evidence)
+- [x] 4.1 Update the ROADMAP.md row for 0011 (status + evidence)
