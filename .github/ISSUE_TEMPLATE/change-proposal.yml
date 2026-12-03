@@ -1,0 +1,97 @@
+name: Change proposal
+description: Propose new behaviour as an OpenSpec change (run openspec explore first, see CONTRIBUTING.md)
+title: "[proposal] <slug>"
+labels: ["proposal"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fields map onto an OpenSpec proposal. Explore the repo first (`openspec list --specs`,
+        explore mode) and check [ROADMAP.md](https://github.com/Floabs/Crypto-asset-discovery/blob/main/ROADMAP.md) for an existing row.
+        Never paste secret material; redact scan output.
+  - type: input
+    id: slug
+    attributes:
+      label: Proposed change slug
+      description: kebab-case verb phrase. The number is assigned on the roadmap.
+      placeholder: detect-wireguard-keys
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Problem (Why)
+      description: What you observed on a real host or fixture, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What changes
+      description: Behaviour bullets, not implementation.
+    validations:
+      required: true
+  - type: dropdown
+    id: capabilities
+    attributes:
+      label: Capabilities affected
+      multiple: true
+      options:
+        - crypto-library-discovery
+        - binary-crypto-detection
+        - key-material-inventory
+        - service-crypto-configuration
+        - runtime-crypto-probing
+        - secret-detection
+        - quantum-risk-classification
+        - inventory-output
+        - host-platform-support
+        - new capability (name it below)
+    validations:
+      required: true
+  - type: textarea
+    id: invariants
+    attributes:
+      label: Invariants touched
+      description: Which of the six invariants in openspec/project.md this could strain, and why it still holds. "none" is a valid answer.
+    validations:
+      required: true
+  - type: checkboxes
+    id: distros
+    attributes:
+      label: Distribution families affected
+      options:
+        - label: Debian (dpkg)
+        - label: RHEL/Fedora (rpm)
+        - label: SUSE (rpm)
+        - label: Arch (pacman)
+        - label: Alpine (apk)
+  - type: textarea
+    id: scenarios
+    attributes:
+      label: Scenarios
+      description: At least one per new or changed requirement.
+      value: |
+        #### Scenario: <name>
+        - WHEN ...
+        - THEN ...
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and sources
+      description: Standards, papers, advisories, redacted tool output.
+  - type: dropdown
+    id: implement
+    attributes:
+      label: Do you want to implement it after acceptance?
+      options:
+        - "No"
+        - "Yes"

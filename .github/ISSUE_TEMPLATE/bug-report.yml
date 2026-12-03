@@ -1,0 +1,29 @@
+name: Bug report
+description: Existing behaviour contradicts a spec scenario or crashes
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened and what you expected
+      description: Name the spec scenario if one applies (openspec/specs/...).
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: Ubuntu 24.04 / Fedora 41 / ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pqc-inventory version / commit
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: summary.txt, commands.log excerpt, traceback. Redact host names and anything secret.
+      render: text
