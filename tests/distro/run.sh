@@ -75,7 +75,7 @@ archive_scan() {  # name container family pkgdb purl -- commit + save the contai
   printf 'PQC-E2E-HOST-BAIT-0013\n' > "$dir/archive-bait.txt"
   mkdir -p "$dir/archive-links"
   ln -sfn "$dir/archive-bait.txt" "$dir/archive-links/host-bait.pem"
-  ln -sfn "$(printf '../%.0s' $(seq 1 30))${dir#/}/archive-bait.txt" "$dir/archive-links/relative-bait.env"
+  # (docker cp refuses relative links that climb out of the container; unit tests cover those)
   ln -sfn "$dir" "$dir/archive-links/host-dir"
   if ! "$DOCKER" cp "$dir/archive-links" "$2:/srv/e2e-archive" || ! "$DOCKER" commit "$2" "$tag" > /dev/null ||
       ! "$DOCKER" save -o "$dir/archive.tar" "$tag"; then
