@@ -115,8 +115,11 @@ if not IMAGE:
           sm.get("kind") == "protocol" and "AES" in sm.get("algorithms", "") and
           ("X25519" in sm.get("algorithms", "") or "MLKEM" in sm.get("algorithms", "")), str(sm))
     check("STARTTLS SMTP: plaintext login before TLS flagged", "Klartext-Anmeldung" in sm.get("flags", ""), str(sm))
+    # the fixture certificate is also on disk (/etc/e2e-tls): deduplicated by fingerprint, the handshake adds an
+    # occurrence to the same CBOM component instead of a second CSV row
     check("STARTTLS SMTP certificate inventoried",
-          any(r["kind"] == "certificate" and r["path"] == "tls://127.0.0.1:2525" for r in rows))
+          any(o.get("location") == "tls://127.0.0.1:2525" for c in cbom["components"]
+              for o in (c.get("evidence") or {}).get("occurrences", [])))
     po = svc_row("POP3-Dienst 127.0.0.1:110")
     check("POP3 without STLS: unencrypted, loopback only -> P4",
           po.get("priority", "").startswith("P4") and "kein STARTTLS" in po.get("flags", ""), str(po))
