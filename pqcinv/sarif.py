@@ -12,7 +12,8 @@ from urllib.parse import quote
 
 from . import __version__
 from .classify import classify
-from .output import PRIO_DE, WHY_LATTICE_LEVEL, WHY_LATTICE_LONGLIVED, asset_name, translator
+from .output import (PRIO_DE, WHY_LATTICE_LEVEL, WHY_LATTICE_LONGLIVED, WHY_PLAINTEXT_EXPOSED, WHY_PLAINTEXT_LOCAL,
+                     asset_name, translator)
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
 INFO_URI = "https://github.com/Floabs/Crypto-asset-discovery"
@@ -32,6 +33,7 @@ SARIF_RULES = [
     ("pqc/world-readable-private-key", 1, "privater Schluessel fuer alle Benutzer lesbar"),
     ("pqc/broken-algorithm-in-use", 1, "klassisch gebrochenes Verfahren in Verwendung"),
     ("pqc/classical-kex-exposed", 1, "Schluesselaustausch ohne PQC an erreichbarem Dienst (Harvest-now-decrypt-later)"),
+    ("pqc/unencrypted-service-exposed", 1, WHY_PLAINTEXT_EXPOSED),
     ("pqc/broken-algorithm-enabled", 2,
      "klassisch gebrochenes Verfahren aktiviert (nicht bevorzugt / Dienst nicht aktiv)"),
     ("pqc/classical-kex", 2, "Schluesselaustausch ohne PQC (Harvest-now-decrypt-later)"),
@@ -54,6 +56,7 @@ SARIF_RULES = [
     ("pqc/cnsa2-gap", 4, "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)"),
     ("pqc/legacy-or-cnsa2-gap", 4, "veraltet bzw. nicht CNSA-2.0-konform"),
     ("pqc/legacy-algorithm", 4, "veraltetes Verfahren"),
+    ("pqc/unencrypted-service-local", 4, WHY_PLAINTEXT_LOCAL),
     ("pqc/lattice-below-highest-level", 4, WHY_LATTICE_LEVEL),
     ("pqc/long-lived-lattice-signature", 4, WHY_LATTICE_LONGLIVED),
 ]

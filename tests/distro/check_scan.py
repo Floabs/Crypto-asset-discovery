@@ -113,6 +113,22 @@ check("etcd secret encryption AES-256-CBC", "AES-256-CBC" in enc.get("algorithms
 kdc = svc_row("Kerberos KDC")
 check("Kerberos KDC RC4 enctype", "arcfour-hmac" in kdc.get("algorithms", ""), str(kdc))
 
+# 0012 STARTTLS: fake mail services from tests/distro/fake_starttls.py (live scan only; an image does not run)
+if not IMAGE:
+    sm = svc_row("SMTP-Dienst 127.0.0.1:2525")
+    check("STARTTLS SMTP handshake: key exchange and suite recorded",
+          sm.get("kind") == "protocol" and "AES" in sm.get("algorithms", "") and
+          ("X25519" in sm.get("algorithms", "") or "MLKEM" in sm.get("algorithms", "")), str(sm))
+    check("STARTTLS SMTP: plaintext login before TLS flagged", "Klartext-Anmeldung" in sm.get("flags", ""), str(sm))
+    # the fixture certificate is also on disk (/etc/e2e-tls): deduplicated by fingerprint, the handshake adds an
+    # occurrence to the same CBOM component instead of a second CSV row
+    check("STARTTLS SMTP certificate inventoried",
+          any(o.get("location") == "tls://127.0.0.1:2525" for c in cbom["components"]
+              for o in (c.get("evidence") or {}).get("occurrences", [])))
+    po = svc_row("POP3-Dienst 127.0.0.1:110")
+    check("POP3 without STLS: unencrypted, loopback only -> P4",
+          po.get("priority", "").startswith("P4") and "kein STARTTLS" in po.get("flags", ""), str(po))
+
 leaks = []
 for dp, _, fns in os.walk(OUT):
     for fn in fns:
