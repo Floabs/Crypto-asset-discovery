@@ -428,3 +428,13 @@ def test_bundle_with_one_swapped_certificate_is_not_paired():
 def test_time_caveat_compares_instants(old_ts, new_ts, caveat):
     doc = run(bom(BASE, ts=old_ts), bom(BASE, ts=new_ts))
     assert ("time" in [c["code"] for c in doc["caveats"]]) is caveat
+
+
+def test_english_report_translates_priority_reasons():
+    reason = "privater Schluessel fuer alle Benutzer lesbar"
+    from pqcinv.i18n import EN
+    assert reason in EN
+    new = BASE + [finding("private-key:p", "w.key", "/srv/w.key", prio=1, reason=reason)]
+    doc = run(bom(BASE), bom(new))
+    assert EN[reason] in diff.to_markdown(doc, "en") and reason in diff.to_markdown(doc, "de")
+    assert doc["findings"][0]["new"]["reason"] == reason          # JSON stays as stored in the CBOM

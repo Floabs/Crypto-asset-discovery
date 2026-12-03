@@ -145,12 +145,15 @@ werden als Einschränkung im Bericht genannt.
 ```
 pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
               [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
-              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin]
+              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en]
 ```
 
 - `--full`: Schlüssel und Secrets im ganzen Dateisystem suchen (Standard: /etc, /home, /root, /opt, /srv, /var/lib, /var/www, /usr/local, CA-Stores)
 - `--fast`: Binary-Scan nur Linkage, ohne Konstanten-Suche (spart Zeit auf großen Systemen)
 - `--no-probe`: keine Handshakes gegen lokale Dienste
+- `--lang en`: Report, CSV-Werte, Konsole und `--help` auf Englisch (Standard: `de`, unabhängig von `LANG`).
+  `cbom.cdx.json` und `summary.json` sind sprachneutral und für beide Sprachen identisch, Scans bleiben also
+  vergleichbar. English: `pqc-inventory --lang en --help`.
 
 ## Grenzen
 

@@ -46,4 +46,5 @@ migration tracker. It is also the prerequisite for fleet scans (0010).
 - Diffing CBOMs of other tools beyond what CycloneDX guarantees: they are compared by `bom-ref`, without pqc
   properties every finding is "unknown".
 - A diff section inside the scan report, or diffing report.md/findings.csv directly (the CBOM carries everything).
-- Translating finding texts that the scan wrote into the CBOM (priority reasons); they are shown as stored.
+- Translating finding texts beyond what the 0005 catalogue (`pqcinv/i18n.py`) covers: with `--lang en` priority
+  reasons go through its Translator, unknown texts are shown as stored; diff.json keeps them as stored.

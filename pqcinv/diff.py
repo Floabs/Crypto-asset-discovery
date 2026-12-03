@@ -450,6 +450,16 @@ class _T:
     def status(self, code):
         return STATUS_TEXT[self.lang].get(code or "unknown", code or "")
 
+    def finding_text(self, s):
+        """Text, den der Scan in die CBOM geschrieben hat (Prioritaetsgrund): deutsch gespeichert, ueber den
+        Katalog aus pqcinv/i18n.py (0005) uebersetzt; Unbekanntes bleibt unveraendert."""
+        if not s:
+            return ""
+        if self.lang == "de":
+            return s
+        from .i18n import Translator
+        return Translator(self.lang).text(s)
+
     def kind(self, code):
         return KIND_TEXT[self.lang].get(code, code)
 
@@ -557,15 +567,15 @@ def to_markdown(doc, lang=DEFAULT_LANG):
         if shape in ("regression", "pair"):
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("how"), t("reason")],
                         [[prio(e), stat(e), t.kind(e["kind"]), name(e), e["location"], how(e),
-                          side(e["new"], "reason") or ""] for e in rows])
+                          t.finding_text(side(e["new"], "reason"))] for e in rows])
         elif shape == "added":
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("reason")],
                         [[e["new"]["priority"] or "-", t.status(e["new"]["status"]), t.kind(e["kind"]), e["name"],
-                          e["location"], e["new"]["reason"]] for e in rows])
+                          e["location"], t.finding_text(e["new"]["reason"])] for e in rows])
         elif shape == "removed":
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("reason_old")],
                         [[e["old"]["priority"] or "-", t.status(e["old"]["status"]), t.kind(e["kind"]), e["name"],
-                          e["location"], e["old"]["reason"]] for e in rows])
+                          e["location"], t.finding_text(e["old"]["reason"])] for e in rows])
         else:
             L += _table([t("priority"), t("status"), t("kind"), t("name"), t("location"), t("how"), t("attributes")],
                         [[prio(e), stat(e), t.kind(e["kind"]), name(e), e["location"], how(e), attrs(e)]

@@ -31,7 +31,8 @@ token is `P1`..`P4` or `OK`.
 7. **Own small message catalogue (de, en).** The diff report has its own fixed texts. 0005 introduces `pqcinv/i18n.py`
    with German text as message id; until both slices are merged the diff keeps a self-contained catalogue keyed by
    short ids with German and English text, so `--lang` works on its own and neither slice blocks the other. Folding
-   it into `i18n.py` later is a mechanical follow-up. Default `de`, like the scan.
+   it into `i18n.py` later is a mechanical follow-up. Default `de`, like the scan. After 0005 merged first, priority reasons from the CBOM are translated
+   through `i18n.Translator.text` in the English Markdown; the diff's own texts stay in its catalogue.
 8. **Determinism.** Findings sorted by (regression first, severity desc, change type, kind, name, location, ref);
    JSON written with `sort_keys`; no timestamp of the diff run itself - the two scan timestamps are reported instead.
    Same invocation, same bytes. The input paths are echoed as given (`source`), so `a/` and `/abs/a` differ only there.
