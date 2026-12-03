@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: "22"            # OpenSpec CLI needs node >= 22.20
       - run: pip install -r tests/requirements-lint.txt
       - run: shellcheck --version && node --version
       - name: tests/lint.sh
@@ -54,7 +57,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install pytest "cyclonedx-python-lib[json-validation]"
+      - run: pip install -r tests/requirements-unit.txt
       - name: pytest
         env:
           PQC_CI_NO_SKIP: "1"
@@ -83,7 +86,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
-      - run: pip install "cyclonedx-python-lib[json-validation]"
+      - run: pip install -r tests/requirements-unit.txt
       - name: run distribution test
         env:
           JOBS: "1"
@@ -100,7 +103,7 @@ jobs:
   ci-ok:
     # The single check to require in branch protection; stable while the matrices grow.
     name: ci-ok
-    if: always()
+    if: ${{ !cancelled() }}         # a superseded run shows as cancelled, not red
     needs: [lint, unit, distro]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

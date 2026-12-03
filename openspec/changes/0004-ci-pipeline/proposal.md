@@ -20,7 +20,7 @@ project invariants are still only checked by a reviewer reading the diff:
 - Rename `.github/workflows/distro-e2e.yml` to `ci.yml` (workflow name `ci`) with four jobs:
   - `lint`: `tests/lint.sh` = ruff (syntax errors and pyflakes rules, target Python 3.8),
     shellcheck (severity warning) on every shell script, `openspec validate --all --strict`
-    (pinned OpenSpec 2.3.0), YAML parse of workflow, issue-form and dependabot files.
+    (pinned OpenSpec 2.1.1, Node 22), YAML parse of workflow, issue-form and dependabot files.
   - `unit`: Python 3.8 to 3.14, installs `cyclonedx-python-lib[json-validation]` so schema
     validation really runs, and sets `PQC_CI_NO_SKIP=1`: any skipped test fails the job.
   - `distro`: unchanged matrix (10 distributions + 2 external-tool runs).
@@ -30,7 +30,7 @@ project invariants are still only checked by a reviewer reading the diff:
 - `tests/conftest.py`: `PQC_CI_NO_SKIP=1` turns skipped tests into a failed session.
 - `ruff.toml` (lint config only, no formatting rules), `tests/lint.sh` (same lint locally and in CI).
 - All actions pinned to full commit SHAs (with version comment); `.github/dependabot.yml`
-  updates GitHub Actions and the CI pip pins weekly.
+  updates GitHub Actions and the CI pip pins (`tests/requirements-*.txt`) weekly.
 - CONTRIBUTING.md: a "CI" section (jobs, how to run them locally); PR template references it;
   README badge.
 - ROADMAP.md row 0004 updated.

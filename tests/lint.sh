@@ -7,11 +7,11 @@
 #   PQC_CI_NO_SKIP=1 tests/lint.sh      # a missing tool is an error (CI)
 #
 # Tools: pip install -r tests/requirements-lint.txt; shellcheck from your package manager;
-# Node.js >= 20 for npx (OpenSpec CLI, pinned below).
+# Node.js >= 22.20 for npx (OpenSpec CLI, pinned below).
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-OPENSPEC_VERSION=2.3.0
+OPENSPEC_VERSION=2.1.1   # >= 2 weeks old when pinned; needs Node.js >= 22.20
 export OPENSPEC_TELEMETRY=0
 rc=0
 
@@ -35,7 +35,13 @@ else
 fi
 
 if command -v shellcheck >/dev/null; then
-  mapfile -t scripts < <(git ls-files '*.sh'; git grep -lE '^#!(/usr)?/bin/(env )?(ba)?sh' -- ':!*.sh' ':!*.md' ':!*.py' 2>/dev/null)
+  # *.sh plus extensionless files whose first line is a sh/bash shebang
+  scripts=()
+  while IFS= read -r f; do
+    if [[ "$f" == *.sh ]] || { [[ "$f" != *.* ]] && head -n1 -- "$f" | grep -qE '^#!(/usr)?/bin/(env )?(ba)?sh'; }; then
+      scripts+=("$f")
+    fi
+  done < <(git ls-files)
   step "shellcheck (${#scripts[@]} scripts)" shellcheck -S warning "${scripts[@]}"
 else
   missing shellcheck
