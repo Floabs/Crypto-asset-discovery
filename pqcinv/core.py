@@ -139,6 +139,7 @@ class Inventory:
         self.libraries = {}      # key -> dict
         self.system = {}
         self._keys = set()
+        self._algo_src = {}      # normierter Name -> Rohname, dessen Einstufung gilt
 
     def algo(self, raw_name, where=None, source=None):
         """Verfahren registrieren und dessen bom-ref liefern."""
@@ -147,6 +148,13 @@ class Inventory:
             return None
         a = self.algorithms.setdefault(c["name"], dict(c, occurrences=set(), sources=set(),
                                                          raw_names=set()))
+        # Mehrere Rohnamen koennen auf denselben Namen mit unterschiedlicher Einstufung fallen ("rsa" = pke,
+        # "RSA-SHA256" = signature). Massgeblich ist der kleinste Rohname, nicht der zuerst gesehene: die
+        # Reihenfolge haengt von Mengen-Iteration und damit von PYTHONHASHSEED ab (Invariante 3).
+        src = self._algo_src.get(c["name"])
+        if src is None or raw_name < src:
+            self._algo_src[c["name"]] = raw_name
+            a.update(c)
         a["raw_names"].add(raw_name)
         if where:
             a["occurrences"].add(where)
