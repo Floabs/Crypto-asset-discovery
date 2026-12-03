@@ -131,7 +131,11 @@ SARIF: ein Ergebnis je Fundstelle mit Priorität P1-P4 (Level `error` für P1/P2
 P4), eine Regel je Prioritätsbegründung mit stabiler ID (`pqc/world-readable-private-key`,
 `pqc/classical-kex-exposed` …) und `security-severity`, Pfade relativ zu `HOSTROOT` (= `file:///` des gescannten
 Hosts), stabile `partialFingerprints`. Secrets erscheinen nur mit Datei und Zeile, ohne Ausschnitt oder Hinweis.
-Texte folgen `--lang`, IDs und Fingerprints nicht. Hochladen in GitHub Code Scanning, z. B. aus einem Workflow:
+Jede Regel mit passender Schwachstellenklasse verweist auf die CWE (MITRE CWE 4.21): `run.taxonomies` mit den
+verwendeten CWE-Einträgen, `relationships` je Regel und das Tag `external/cwe/cwe-N`, das GitHub Code Scanning
+anzeigt (z. B. `pqc/world-readable-private-key` → CWE-732, quantum-unsichere Verfahren → CWE-327,
+Klartextdienste → CWE-319, Secrets im Klartext → CWE-312, CNSA-2.0-/Lattice-Stufenlücken → CWE-326).
+Texte folgen `--lang`, IDs, CWE-Namen und Fingerprints nicht. Hochladen in GitHub Code Scanning, z. B. aus einem Workflow:
 
 ```yaml
 - uses: github/codeql-action/upload-sarif@v4   # aktuelle Hauptversion, am besten per Commit-SHA gepinnt

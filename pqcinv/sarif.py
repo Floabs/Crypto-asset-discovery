@@ -3,7 +3,8 @@
 One result per finding with migration priority P1-P4. One rule per priority reason (``output.prioritize``), with a
 stable, language-neutral id; texts follow the run's language (``ctx.tr``), everything a machine keys on (ids, levels,
 locations, fingerprints, properties) does not. Findings are located relative to the base id ``HOSTROOT``
-(``file:///``). No secret material: no snippets, not even the redacted hint of a secret.
+(``file:///``). Rules that correspond to a weakness reference it in the CWE taxonomy (``run.taxonomies``,
+``relationships``, GitHub ``external/cwe/cwe-N`` tags). No secret material: no snippets, not even the redacted hint of a secret.
 """
 import datetime
 import hashlib
@@ -61,6 +62,52 @@ SARIF_RULES = [
     ("pqc/long-lived-lattice-signature", 4, WHY_LATTICE_LONGLIVED),
 ]
 RULE_BY_REASON = {reason: (rid, prio) for rid, prio, reason in SARIF_RULES}
+
+# CWE taxonomy (run.taxonomies, SARIF 3.14.8). Taxon texts are MITRE's official English names in every language:
+# they are the weakness's identity, not report text. A quantum-vulnerable algorithm has no CWE of its own; it is
+# mapped to CWE-327 (risky algorithm), a strength/level gap (CNSA 2.0, lattice level) to CWE-326.
+CWE_VERSION = "4.21"
+CWE_RELEASE = "2026-10-28"
+CWE_NAMES = {
+    "312": "Cleartext Storage of Sensitive Information",
+    "319": "Cleartext Transmission of Sensitive Information",
+    "321": "Use of Hard-coded Cryptographic Key",
+    "326": "Inadequate Encryption Strength",
+    "327": "Use of a Broken or Risky Cryptographic Algorithm",
+    "732": "Incorrect Permission Assignment for Critical Resource",
+    "757": "Selection of Less-Secure Algorithm During Negotiation ('Algorithm Downgrade')",
+}
+# rule id -> CWE ids (numeric strings), most specific first. A rule missing here has no weakness of its own;
+# tests/unit/test_sarif_cwe.py lists the allowed exceptions.
+RULE_CWES = {
+    "pqc/world-readable-private-key": ("732",),
+    "pqc/broken-algorithm-in-use": ("327",),
+    "pqc/classical-kex-exposed": ("327",),
+    "pqc/unencrypted-service-exposed": ("319",),
+    "pqc/broken-algorithm-enabled": ("757", "327"),
+    "pqc/classical-kex": ("327",),
+    "pqc/embedded-public-key-crypto": ("327",),
+    "pqc/plaintext-secret-world-readable": ("312", "732"),
+    "pqc/long-lived-vulnerable-certificate": ("327",),
+    "pqc/vulnerable-service-key": ("327",),
+    "pqc/embedded-legacy-crypto": ("327",),
+    "pqc/plaintext-secret": ("312",),
+    "pqc/classical-authentication": ("327",),
+    "pqc/vulnerable-certificate": ("327",),
+    "pqc/vulnerable-user-key": ("327",),
+    "pqc/vulnerable-public-key": ("327",),
+    "pqc/vulnerable-algorithm-configured": ("327",),
+    "pqc/test-material": ("321",),
+    "pqc/trust-anchor-classical": ("327",),
+    "pqc/ca-store-trust-anchor": ("327",),
+    "pqc/secret-in-test-file": ("312",),
+    "pqc/cnsa2-gap": ("326",),
+    "pqc/legacy-or-cnsa2-gap": ("327", "326"),
+    "pqc/legacy-algorithm": ("327",),
+    "pqc/unencrypted-service-local": ("319",),
+    "pqc/lattice-below-highest-level": ("326",),
+    "pqc/long-lived-lattice-signature": ("327",),
+}
 OTHER = "pqc/other"           # a reason without a rule (never expected; the coverage test guards it)
 
 
@@ -112,17 +159,39 @@ def _recommendation(a, t):
     return " / ".join(recs[:2])
 
 
-def _rule(rid, prio, reason, t):
+def _cwe_url(cid):
+    return "https://cwe.mitre.org/data/definitions/%s.html" % cid
+
+
+def _taxonomy(cwes):
+    """The CWE toolComponent with one taxon per id in ``cwes`` (sorted numerically)."""
+    taxa = [{"id": c, "name": "CWE-%s" % c, "shortDescription": {"text": CWE_NAMES[c]}, "helpUri": _cwe_url(c)}
+            for c in sorted(cwes, key=int)]
+    return {"name": "CWE", "fullName": "Common Weakness Enumeration", "organization": "MITRE",
+            "version": CWE_VERSION, "releaseDateUtc": CWE_RELEASE, "informationUri": "https://cwe.mitre.org/",
+            "isComprehensive": False, "shortDescription": {"text": "The MITRE Common Weakness Enumeration"},
+            "taxa": taxa}
+
+
+def _rule(rid, prio, reason, t, taxon_index=None):
     text = t.text(reason) if reason else t("Sonstiger Befund")
-    return {"id": rid, "name": _rule_name(rid),
+    cwes = RULE_CWES.get(rid, ())
+    rule = {"id": rid, "name": _rule_name(rid),
             "shortDescription": {"text": _clean(text)},
             "fullDescription": {"text": _clean(t("Migrationsprioritaet %s: %s", t.text(PRIO_DE[prio]), text))},
             "helpUri": HELP_URI,
             "help": {"text": _clean(t("Einstufung, Prioritaet und Empfehlung je Verfahren stehen in report.md "
                                       "(Abschnitte 2 und 3) und in der CBOM."))},
             "defaultConfiguration": {"level": LEVEL[prio]},
-            "properties": {"tags": ["security", "cryptography", "post-quantum"], "precision": "high",
+            "properties": {"tags": ["security", "cryptography", "post-quantum"]
+                           + ["external/cwe/cwe-%s" % c for c in cwes],     # GitHub code scanning shows these
+                           "precision": "high",
                            "security-severity": SEVERITY[prio], "problem.severity": LEVEL[prio]}}
+    if cwes:
+        rule["relationships"] = [{"target": {"id": c, "index": taxon_index[c],
+                                             "toolComponent": {"name": "CWE", "index": 0}},
+                                  "kinds": ["relevant"]} for c in cwes]
+    return rule
 
 
 def _result(a, rid, t):
@@ -167,7 +236,9 @@ def build_sarif(ctx, end=None):
                                 r["locations"][0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", ""),
                                 r["locations"][0].get("physicalLocation", {}).get("region", {}).get("startLine", 0),
                                 r["partialFingerprints"][FINGERPRINT]))
-    rules = [_rule(rid, prio, reason, t) for rid, prio, reason in sorted(used.values())]
+    taxonomy = _taxonomy({c for rid in used for c in RULE_CWES.get(rid, ())})
+    taxon_index = {x["id"]: i for i, x in enumerate(taxonomy["taxa"])}
+    rules = [_rule(rid, prio, reason, t, taxon_index) for rid, prio, reason in sorted(used.values())]
     index = {r["id"]: i for i, r in enumerate(rules)}
     for r in results:
         r["ruleIndex"] = index[r["ruleId"]]
@@ -193,6 +264,9 @@ def build_sarif(ctx, end=None):
                        "findingsByPriority": {"P%d" % p: sum(1 for a in findings if a["priority"] == p)
                                               for p in (1, 2, 3, 4)}},
     }
+    if taxonomy["taxa"]:
+        run["taxonomies"] = [taxonomy]
+        run["tool"]["driver"]["supportedTaxonomies"] = [{"name": "CWE", "index": 0}]
     if not ctx.notes:
         del run["invocations"][0]["toolExecutionNotifications"]
     return {"$schema": SCHEMA_URI, "version": "2.1.0", "runs": [run]}
