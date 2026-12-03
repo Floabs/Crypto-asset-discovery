@@ -29,13 +29,16 @@ _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLO
 
 
 class RootFS:
-    def __init__(self, root="/", exclude=()):
+    def __init__(self, root="/", exclude=(), meta=None):
         # canonical root: exclusions (output/temp dir) and syft paths compare against real paths
         self.root = os.path.realpath(os.path.abspath(root or "/"))
         self.live = self.root == "/"
         self._exclude = set()
         self.exclude(*exclude)
         self._names = None
+        # image archives (0013): the image's own mode bits, uid, gid and mtime per host path; on disk the unpacked
+        # files are private to the scanning user, so lstat/stat report these values instead
+        self._meta = meta or None
 
     # ------------------------------------------------------------------ paths
     def exclude(self, *host_dirs):
@@ -115,13 +118,24 @@ class RootFS:
         return self.guest(hp) if hp else path
 
     # ------------------------------------------------------------------ queries
+    def _st(self, hp):
+        st = os.lstat(hp)
+        m = self._meta.get(hp) if self._meta else None
+        if m is None:
+            return st
+        mode, uid, gid, mtime = m
+        t = list(st[:10])
+        t[0] = stat.S_IFMT(st.st_mode) | (mode & 0o7777)
+        t[4], t[5], t[8] = uid, gid, mtime
+        return os.stat_result(t)
+
     def lstat(self, path):
         if self.live:
             return os.lstat(path)
         hp = self.resolve(path, follow=False)
         if hp is None:
             raise OSError("symlink loop: %s" % path)
-        return os.lstat(hp)
+        return self._st(hp)
 
     def stat(self, path):
         if self.live:
@@ -129,7 +143,7 @@ class RootFS:
         hp = self.resolve(path)
         if hp is None:
             raise OSError("symlink loop: %s" % path)
-        return os.lstat(hp)
+        return self._st(hp)
 
     def exists(self, path):
         if self.live:

@@ -20,7 +20,7 @@ from .rootfs import RootFS
 
 class Context:
     def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False, lang=DEFAULT_LANG,
-                 root="/"):
+                 root="/", fs_meta=None, image=None):
         self.tr = Translator(lang)   # Sprache der menschenlesbaren Ausgabe (report.md, CSV-Werte, Konsole)
         self.out = os.path.abspath(out_dir)
         self.raw = os.path.join(self.out, "raw")
@@ -34,7 +34,8 @@ class Context:
         os.chmod(self.tmp, 0o700)
         # every file access of every scanner goes through fs; image mode (root != /) confines it to the
         # scanned tree and never describes the host (openspec change 0008-container-image-scan)
-        self.fs = RootFS(root, exclude=(self.out, self.tmp))
+        self.fs = RootFS(root, exclude=(self.out, self.tmp), meta=fs_meta)
+        self.image = image      # image archive / OCI layout description (0013): ref, digest, platform, source
         self.live = self.fs.live
         self.started = datetime.datetime.now(datetime.timezone.utc)
         self.is_root = os.geteuid() == 0
