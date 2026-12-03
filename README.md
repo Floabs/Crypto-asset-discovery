@@ -115,7 +115,7 @@ Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung un
 └── raw/              Rohausgaben aller Werkzeuge
 ```
 
-Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), sonst `0`.
+Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), `3`, wenn ein `--image`-Archiv nicht scanbar ist (beschädigt, manipuliert, mehrdeutig, zu groß), sonst `0`.
 
 CBOM-Struktur: Verfahren als `cryptographic-asset` (`assetType: algorithm`, mit `primitive`,
 `nistQuantumSecurityLevel` …), Zertifikate (`certificate`, mit `signatureAlgorithmRef`/`subjectPublicKeyRef`),
@@ -224,8 +224,8 @@ pqc-inventory --image both.tar --image-ref db:16                    # Archiv mit
 - Eingaben: OCI-Layout (Verzeichnis oder tar, auch gzip), Docker-Archiv (`manifest.json`, alt und ab Docker 25),
   Podman (`docker-archive`, `oci-archive`, `oci-dir`). Layer: unkomprimiert, gzip, bzip2, xz; zstd mit Python ≥ 3.14
   oder installiertem `zstd`. Kein Registry-Zugriff (offline): Images vorher mit `docker save`/`skopeo copy` holen.
-- Enthält das Archiv mehrere Images oder Plattformen, bricht der Scan mit Exit-Code 2 ab und listet sie; mit
-  `--image-ref` (Tag, z. B. `app:1.4`, oder Digest-Präfix `sha256:…`) und `--platform` wählen.
+- Enthält das Archiv mehrere Images oder Plattformen, bricht der Scan mit Exit-Code 3 ab und listet sie; mit
+  `--image-ref` (Tag, z. B. `app:1.4`, oder Digest-Präfix `sha256:…` wie in `docker images`) und `--platform` wählen.
 - Das Archiv gilt als **nicht vertrauenswürdig**: Namen mit `..` bleiben im Image, Symlinks als Elternverzeichnis
   werden innerhalb des Images aufgelöst, Hardlinks nur auf Dateien im Image, Gerätedateien und FIFOs werden nie
   angelegt, setuid-Bits nie auf die Platte geschrieben. Ein falscher Digest stoppt den Scan.

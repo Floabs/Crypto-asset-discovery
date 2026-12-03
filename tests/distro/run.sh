@@ -71,11 +71,17 @@ archive_scan() {  # name container family pkgdb purl -- commit + save the contai
   local dir="$OUT/$1" tag="pqcinv-e2e-$1:$$" rc tmpd="$OUT/$1/archive-tmp"
   rm -rf "$dir/archive" "$tmpd" "$dir/archive.tar"; mkdir -p "$dir/archive" "$tmpd"
   echo "== image archive scan: $DOCKER commit + $DOCKER save; pqc-inventory --image (0013)"
-  if ! "$DOCKER" commit "$2" "$tag" > /dev/null || ! "$DOCKER" save -o "$dir/archive.tar" "$tag"; then
+  # bait on the scanning host, reachable only through symlinks that are part of the committed image
+  printf 'PQC-E2E-HOST-BAIT-0013\n' > "$dir/archive-bait.txt"
+  mkdir -p "$dir/archive-links"
+  ln -sfn "$dir/archive-bait.txt" "$dir/archive-links/host-bait.pem"
+  ln -sfn "$(printf '../%.0s' $(seq 1 30))${dir#/}/archive-bait.txt" "$dir/archive-links/relative-bait.env"
+  ln -sfn "$dir" "$dir/archive-links/host-dir"
+  if ! "$DOCKER" cp "$dir/archive-links" "$2:/srv/e2e-archive" || ! "$DOCKER" commit "$2" "$tag" > /dev/null ||
+      ! "$DOCKER" save -o "$dir/archive.tar" "$tag"; then
     echo "FAIL $DOCKER commit/save"; "$DOCKER" rmi "$tag" > /dev/null 2>&1; return 1
   fi
   "$DOCKER" rmi "$tag" > /dev/null 2>&1
-  printf 'PQC-E2E-HOST-BAIT-0013\n' > "$dir/archive-bait.txt"
   # shellcheck disable=SC2086
   (cd "$REPO" && TMPDIR="$tmpd" python3 -m pqcinv --image "$dir/archive.tar" -o "$dir/archive/scan" ${PQC_E2E_SCAN_ARGS:-})
   rc=$?
@@ -92,7 +98,7 @@ archive_scan() {  # name container family pkgdb purl -- commit + save the contai
   else
     echo "FAIL pqc-inventory --image exited with $rc"
   fi
-  rm -rf "$tmpd" "$dir/archive.tar"
+  rm -rf "$tmpd" "$dir/archive.tar" "$dir/archive-links"
   return $rc
 }
 

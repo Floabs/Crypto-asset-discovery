@@ -43,6 +43,10 @@ MAX_CANDIDATES = 256
 MAX_ARCHIVE_MEMBERS = 200000          # members of the outer archive (docker save has a handful)
 MAX_INDEX_DEPTH = 4
 DEFAULT_MAX_BYTES = 16 * 1024 ** 3
+MAX_EXT_HEADER = 1024 * 1024          # PAX / GNU long-name header: tarfile reads it into memory in one piece
+MAX_DEPTH = 256                       # path components below the image root (recursive rmtree on Python < 3.13)
+STREAM_SLACK = 256 * 1024 * 1024      # decompressed bytes allowed on top of --image-max-gb (tar headers, padding)
+WORK_PER_ENTRY = 64                   # path-resolution steps per tar entry on average (symlink amplification)
 CHUNK = 1024 * 1024
 
 OCI_INDEX = ("application/vnd.oci.image.index.v1+json",
@@ -58,6 +62,23 @@ ELF_ARCH = {"amd64": "x86_64", "arm64": "aarch64", "386": "i686", "arm": "arm", 
 DIR_META = (0o755, 0, 0, 0)           # implicit directories (parents a layer did not list)
 WH = ".wh."
 WH_OPAQUE = ".wh..wh..opq"
+
+
+class _SafeTarInfo(tarfile.TarInfo):
+    """Refuses oversized extended headers before tarfile reads them into memory."""
+
+    def _proc_member(self, tf):
+        if self.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME,
+                         tarfile.GNUTYPE_LONGLINK) and self.size > MAX_EXT_HEADER:
+            raise tarfile.HeaderError("extended header of %d bytes" % self.size)
+        return super()._proc_member(tf)
+
+
+def _int(v, default=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 class ImageError(Exception):
@@ -94,11 +115,19 @@ def _hasher(digest):
     return hashlib.new(digest.split(":", 1)[0])
 
 
-class _Reader(io.RawIOBase):
-    """Read-through wrapper: hashes what passes and enforces a byte cap."""
+class _Budget:
+    """Byte budget shared by several readers (all layers of one image together)."""
 
-    def __init__(self, f, algo="sha256", cap=None, what=""):
+    def __init__(self, n):
+        self.left = n
+
+
+class _Reader(io.RawIOBase):
+    """Read-through wrapper: hashes what passes and enforces a byte cap (own and/or shared budget)."""
+
+    def __init__(self, f, algo="sha256", cap=None, what="", budget=None):
         self.f, self.h, self.n, self.cap, self.what = f, hashlib.new(algo), 0, cap, what
+        self.budget = budget
 
     def readable(self):
         return True
@@ -112,7 +141,9 @@ class _Reader(io.RawIOBase):
                 parts.append(b)
             b = b"".join(parts)
         self.n += len(b)
-        if self.cap is not None and self.n > self.cap:
+        if self.budget is not None:
+            self.budget.left -= len(b)
+        if (self.cap is not None and self.n > self.cap) or (self.budget is not None and self.budget.left < 0):
             raise ImageError("Image zu gross: %s ueberschreitet die Grenze (--image-max-gb)", self.what)
         self.h.update(b)
         return b
@@ -154,12 +185,13 @@ class _DirSource:
 class _TarSource:
     """Image tar (docker save, oci-archive), members resolved inside the archive only."""
 
-    def __init__(self, path):
+    def __init__(self, path, label=None):
         self.kind = "tar"
+        label = label or path
         try:
-            self.tf = tarfile.open(path, "r:*")
+            self.tf = tarfile.open(path, "r:", tarinfo=_SafeTarInfo)
         except (tarfile.TarError, OSError, EOFError, lzma.LZMAError, zlib_error()) as ex:
-            raise ImageError("Kein Image-Archiv (tar) und kein Image-Verzeichnis: %s (%s)", path, ex)
+            raise ImageError("Kein Image-Archiv (tar) und kein Image-Verzeichnis: %s (%s)", label, ex)
         self.members = {}
         n = 0
         try:
@@ -172,7 +204,7 @@ class _TarSource:
                     raise ImageError("Image-Archiv hat mehr als %d Eintraege", MAX_ARCHIVE_MEMBERS)
                 self.members["/".join(_norm_parts(m.name))] = m
         except (tarfile.TarError, OSError, EOFError, lzma.LZMAError, zlib_error()) as ex:
-            raise ImageError("Image-Archiv beschaedigt: %s (%s)", path, ex)
+            raise ImageError("Image-Archiv beschaedigt: %s (%s)", label, ex)
 
     def exists(self, name):
         m = self.members.get("/".join(_norm_parts(name)))
@@ -184,7 +216,7 @@ class _TarSource:
             raise ImageError("Datei fehlt im Image: %s", name)
         try:
             f = self.tf.extractfile(m)
-        except (KeyError, tarfile.TarError, OSError):
+        except (KeyError, tarfile.TarError, OSError, RecursionError):      # symlink members pointing at each other
             f = None
         if f is None:
             raise ImageError("Datei fehlt im Image: %s", name)
@@ -257,6 +289,7 @@ class _Candidate:
         self.diff_ids = diff_ids
         self.mt = mt
         self.cfg = None
+        self.digests = [d for d in (digest,) if d]   # every digest that names this image (index, manifest, config)
 
     def label(self):
         return "%s [%s] %s" % (", ".join(self.names) or "-", self.platform or "?", (self.digest or "")[:19])
@@ -266,16 +299,16 @@ def _oci_candidates(src):
     idx = _read_json(src, "index.json")
     out = []
 
-    def walk(doc, names, depth):
+    def walk(doc, names, depth, parents=()):
         if depth > MAX_INDEX_DEPTH:
             raise ImageError("Image-Index zu tief verschachtelt")
         for d in (doc.get("manifests") or []) if isinstance(doc, dict) else []:
             if not isinstance(d, dict):
                 continue
-            ann = d.get("annotations") or {}
+            ann = d.get("annotations") if isinstance(d.get("annotations"), dict) else {}
             if ann.get("vnd.docker.reference.type"):           # buildkit attestation manifests
                 continue
-            plat = d.get("platform") or {}
+            plat = d.get("platform") if isinstance(d.get("platform"), dict) else {}
             if plat.get("os") == "unknown" or plat.get("architecture") == "unknown":
                 continue
             nm = list(names) + [ann.get("io.containerd.image.name"), ann.get("org.opencontainers.image.ref.name")]
@@ -284,12 +317,14 @@ def _oci_candidates(src):
                 continue
             mt = d.get("mediaType")
             if mt in OCI_INDEX:
-                walk(_read_json(src, _blob(digest), digest), nm, depth + 1)
+                walk(_read_json(src, _blob(digest), digest), nm, depth + 1, parents + (digest,))
                 continue
             man = _read_json(src, _blob(digest), digest)
+            if not isinstance(man, dict):
+                continue
             mt = mt or man.get("mediaType")
             if mt in OCI_INDEX or (not mt and "manifests" in man):
-                walk(man, nm, depth + 1)
+                walk(man, nm, depth + 1, parents + (digest,))
                 continue
             if not isinstance(man.get("layers"), list) or not isinstance(man.get("config"), dict):
                 continue
@@ -297,13 +332,17 @@ def _oci_candidates(src):
                 raise ImageError("Image-Archiv enthaelt mehr als %d Images", MAX_CANDIDATES)
             layers = []
             for ld in man["layers"]:
+                if not isinstance(ld, dict):
+                    raise ImageError("Image-Manifest %s hat kein erwartetes Format", digest)
                 lmt = str(ld.get("mediaType") or "")
                 ldg = _check_digest(ld.get("digest"))
                 if "encrypted" in lmt:
                     raise ImageError("Verschluesselter Layer %s wird nicht unterstuetzt", ldg)
                 layers.append((_blob(ldg), ldg, lmt))
             cd = _check_digest(man["config"].get("digest"))
-            out.append(_Candidate(nm, digest, _platform_str(plat), (_blob(cd), cd), layers))
+            c = _Candidate([n for n in nm if isinstance(n, str)], digest, _platform_str(plat), (_blob(cd), cd), layers)
+            c.digests = list(parents) + [digest, cd]      # docker images shows the index or the config digest
+            out.append(c)
 
     walk(idx, [], 0)
     return out
@@ -341,9 +380,11 @@ def _load_config(src, c):
     if not c.platform:
         c.platform = _platform_str(cfg)
     rootfs = cfg.get("rootfs") or {}
-    ids = rootfs.get("diff_ids")
+    ids = rootfs.get("diff_ids") if isinstance(rootfs, dict) else None
     if isinstance(ids, list):
         c.diff_ids = [_check_digest(x) for x in ids]
+    elif any(d is None for _, d, _ in c.layers or []):
+        raise ImageError("Image-Konfiguration %s ohne rootfs.diff_ids: Layer nicht pruefbar", name)
     if c.digest is None:                    # docker archive: identify the image by its config digest
         c.digest = digest
 
@@ -356,7 +397,7 @@ def select(cands, ref=None, platform=None, src=None):
     if ref:
         rv = _ref_variants(ref)
         if ref.startswith(("sha256:", "sha512:")) and len(ref) >= 14:
-            pool = [c for c in pool if c.digest and c.digest.startswith(ref)]
+            pool = [c for c in pool if any(d.startswith(ref) for d in c.digests)]
         else:
             pool = [c for c in pool if any(rv & _ref_variants(n) for n in c.names)]
     for c in pool:
@@ -418,6 +459,9 @@ class Unpacker:
         self.skipped = {}                   # reason -> count
         self.notes = []
         self.layer_paths = set()
+        self.opaque_done = set()
+        self.work_limit = WORK_PER_ENTRY * max_entries
+        self.budget = None
 
     # .................................................................. bookkeeping
     def note(self, msg):
@@ -437,6 +481,9 @@ class Unpacker:
         """Host path of the directory ``parts`` (resolved inside the root); missing parts created if ``create``.
         None if it cannot be a directory (symlink loop, regular file in the way, missing and not created)."""
         hp = self.fs.resolve("/" + "/".join(parts))
+        if self.fs.steps > self.work_limit:
+            raise ImageError("Image zu aufwendig zu entpacken (Symlink-Ketten): mehr als %d Aufloesungsschritte",
+                             self.work_limit)
         if hp is None:
             return None
         rel = os.path.relpath(hp, self.root)
@@ -468,6 +515,15 @@ class Unpacker:
 
     # .................................................................. whiteouts
     def _opaque(self, d):
+        # lower content below d is gone once; a second marker for d or below it in this layer has nothing left
+        p = d
+        while True:
+            if p in self.opaque_done:
+                return
+            if p == self.root:
+                break
+            p = os.path.dirname(p)
+        self.opaque_done.add(d)
         stack = [d]
         while stack:
             cur = stack.pop()
@@ -486,12 +542,20 @@ class Unpacker:
     # .................................................................. entries
     def _entry(self, tf, m):
         self.entries += 1
+        if self.budget is not None:
+            self.budget.left += 1536                 # header + padding of this entry do not count as image size
         if self.entries > self.max_entries:
             raise ImageError("Image hat mehr als %d Dateien (Schutz gegen Inode-Bomben)", self.max_entries)
+        if "\x00" in m.name or "\x00" in (m.linkname or ""):
+            self._skip("name")
+            return
         parts = _norm_parts(m.name)
         if not parts:
             if m.isdir():
-                self.meta[self.root] = (m.mode & 0o7777, m.uid, m.gid, int(m.mtime))
+                self.meta[self.root] = (m.mode & 0o7777, _int(m.uid), _int(m.gid), _int(m.mtime))
+            return
+        if len(parts) > MAX_DEPTH:
+            self._skip("depth")
             return
         base = parts[-1]
         if base.startswith(WH):
@@ -502,16 +566,28 @@ class Unpacker:
                 self._opaque(parent)
                 self._touch(parent)
             elif not base.startswith(WH + WH):              # .wh..wh.plnk etc. (aufs internals): ignore
-                target = os.path.join(parent, base[len(WH):])
+                name = base[len(WH):]
+                if name in ("", ".", ".."):                 # ".wh..." would name the parent of the root
+                    self._skip("name")
+                    return
+                target = os.path.join(parent, name)
+                if os.path.dirname(target) != parent:
+                    return
                 if target not in self.layer_paths:
                     self._remove(target)
+                elif os.path.isdir(target) and not os.path.islink(target):
+                    # entries of this layer below it came first: drop only what the lower layers had there
+                    self._opaque(target)
             return
         parent = self._dir(parts[:-1], create=True)
         if parent is None:
             self._skip("parent")
             return
         dest = os.path.join(parent, base)
-        meta = (m.mode & 0o7777, m.uid, m.gid, int(m.mtime))
+        if dest.count("/") - self.root.count("/") > MAX_DEPTH:      # deep through symlinked parents
+            self._skip("depth")
+            return
+        meta = (m.mode & 0o7777, _int(m.uid), _int(m.gid), _int(m.mtime))
         try:
             old = os.lstat(dest)
         except FileNotFoundError:
@@ -532,7 +608,7 @@ class Unpacker:
             if old is not None:
                 self._remove(dest)
             os.symlink(m.linkname, dest)
-            meta = (0o777, m.uid, m.gid, int(m.mtime))
+            meta = (0o777, _int(m.uid), _int(m.gid), _int(m.mtime))
         elif m.islnk():
             tparts = _norm_parts(m.linkname)
             tparent = self._dir(tparts[:-1], create=False) if tparts else None
@@ -586,43 +662,44 @@ class Unpacker:
     def apply(self, stream, what):
         """Apply one uncompressed layer tar (a readable binary stream)."""
         self.layer_paths = set()
+        self.opaque_done = set()
+        if hasattr(stream, "peek") and not stream.peek(1):          # 0-byte layer: an empty layer, like containerd
+            return
         try:
-            with tarfile.open(fileobj=stream, mode="r|") as tf:
+            with tarfile.open(fileobj=stream, mode="r|", tarinfo=_SafeTarInfo) as tf:
                 for m in tf:
                     self._entry(tf, m)
         except ImageError:
             raise
-        except (tarfile.TarError, EOFError, lzma.LZMAError, zlib_error(), OSError) as ex:
+        except (tarfile.TarError, EOFError, lzma.LZMAError, zlib_error(), OSError, ValueError, OverflowError) as ex:
             raise ImageError("Layer %s beschaedigt oder nicht lesbar (%s)", what, ex)
 
     def finish(self):
         self.meta = {k: v for k, v in self.meta.items() if os.path.lexists(k)}
         why = {"special": "Geraetedateien, FIFOs und Sockets", "hardlink": "Hardlinks ohne Ziel im Image",
-               "parent": "Eintraege unter einer Datei statt einem Verzeichnis", "symlink": "leere Symlinks"}
+               "parent": "Eintraege unter einer Datei statt einem Verzeichnis", "symlink": "leere Symlinks",
+               "name": "Eintraege mit ungueltigem Namen (z. B. Whiteout .wh..)", "depth": "Eintraege tiefer als 256 Verzeichnisebenen"}
         for k in sorted(self.skipped):
             self.note("Image entpacken: %d %s nicht angelegt" % (self.skipped[k], why[k]))
         return self.meta
 
 
-def _layer_stream(src, name, digest, unp, tmpfiles):
-    """Decompressed stream of a layer blob plus the raw reader (for its digest)."""
-    f = src.open(name)
-    raw = _Reader(f, digest.split(":", 1)[0] if digest else "sha256")
-    kind, b = _magic_stream(raw)
+def _decompress(kind, b, what, tmpdir, tmpfiles):
+    """(stream, None, zstd process or None) for an already sniffed stream ``b``."""
     if kind == "gzip":
-        return gzip.GzipFile(fileobj=b, mode="rb"), raw, None
+        return gzip.GzipFile(fileobj=b, mode="rb"), None, None
     if kind == "bzip2":
-        return bz2.BZ2File(b), raw, None
+        return bz2.BZ2File(b), None, None
     if kind == "xz":
-        return lzma.LZMAFile(b), raw, None
+        return lzma.LZMAFile(b), None, None
     if kind == "zstd":
         zm = _zstd_module()
         if zm is not None:
-            return zm.ZstdFile(b), raw, None
+            return zm.ZstdFile(b), None, None
         if not shutil.which("zstd"):
             raise ImageError("Layer %s ist zstd-komprimiert: Python >= 3.14 oder das Werkzeug zstd noetig "
-                             "(oder umkomprimieren: skopeo copy --dest-compress-format gzip)", digest or name)
-        fd, tmp = tempfile.mkstemp(dir=unp.tmpdir)
+                             "(oder umkomprimieren: skopeo copy --dest-compress-format gzip)", what)
+        fd, tmp = tempfile.mkstemp(dir=tmpdir)
         tmpfiles.append(tmp)
         with os.fdopen(fd, "wb") as out:
             while True:
@@ -634,8 +711,17 @@ def _layer_stream(src, name, digest, unp, tmpfiles):
         p = subprocess.Popen(["zstd", "-d", "-c", "-q"], stdin=fin, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL)
         fin.close()
-        return p.stdout, raw, p
-    return b, raw, None
+        return p.stdout, None, p
+    return b, None, None
+
+
+def _layer_stream(src, name, digest, unp, tmpfiles):
+    """Decompressed stream of a layer blob plus the raw reader (for its digest)."""
+    f = src.open(name)
+    raw = _Reader(f, digest.split(":", 1)[0] if digest else "sha256")
+    kind, b = _magic_stream(raw)
+    stream, _, proc = _decompress(kind, b, digest or name, unp.tmpdir, tmpfiles)
+    return stream, raw, proc
 
 
 def unpack(path, staging, ref=None, platform=None, max_bytes=DEFAULT_MAX_BYTES, max_entries=MAX_ENTRIES,
@@ -644,14 +730,53 @@ def unpack(path, staging, ref=None, platform=None, max_bytes=DEFAULT_MAX_BYTES, 
 
     Returns ``(info, meta, notes)``: info = {ref, digest, platform, architecture, source, format, layers},
     meta = host path -> (mode, uid, gid, mtime) for RootFS, notes = German notes for the report."""
+    try:
+        return _unpack(path, staging, ref, platform, max_bytes, max_entries, tmpdir)
+    except (AttributeError, TypeError, KeyError, ValueError, IndexError, RecursionError, OverflowError) as ex:
+        # a JSON document or header of an unexpected shape: refuse the input instead of a traceback
+        raise ImageError("Image-Archiv hat ein unerwartetes Format (%s: %s)", type(ex).__name__, str(ex)[:200])
+
+
+def _plain_tar(path, tmpdir, max_bytes, tmpfiles):
+    """A compressed outer archive (docker save | gzip) is decompressed once into a private file: tarfile would
+    otherwise decompress it again from the start for every member it seeks back to."""
+    with open(path, "rb") as f:
+        kind, b = _magic_stream(f)
+        if kind == "tar":
+            return path
+        stream, _raw, proc = _decompress(kind, b, path, tmpdir, tmpfiles)
+        fd, tmp = tempfile.mkstemp(dir=tmpdir, suffix=".tar")
+        tmpfiles.append(tmp)
+        r = _Reader(stream, cap=max_bytes + STREAM_SLACK, what=os.path.basename(path))
+        try:
+            with os.fdopen(fd, "wb") as out:
+                while True:
+                    chunk = r.read(CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        except (EOFError, lzma.LZMAError, zlib_error(), OSError) as ex:
+            raise ImageError("Image-Archiv beschaedigt: %s (%s)", os.path.basename(path), ex)
+        finally:
+            if proc is not None:
+                proc.stdout.close()
+                proc.wait()
+        return tmp
+
+
+def _unpack(path, staging, ref, platform, max_bytes, max_entries, tmpdir):
     path = os.path.abspath(path)
+    tmpfiles = []
     if os.path.isdir(path):
         src = _DirSource(path)
     elif os.path.isfile(path):
-        src = _TarSource(path)
+        try:
+            src = _TarSource(_plain_tar(path, tmpdir or staging, max_bytes, tmpfiles), os.path.basename(path))
+        except BaseException:
+            _unlink_all(tmpfiles)
+            raise
     else:
         raise ImageError("--image %s ist weder Datei noch Verzeichnis", path)
-    tmpfiles = []
     try:
         if src.exists("index.json") and src.exists("oci-layout"):
             fmt, cands = "oci", _oci_candidates(src)
@@ -669,13 +794,14 @@ def unpack(path, staging, ref=None, platform=None, max_bytes=DEFAULT_MAX_BYTES, 
             raise ImageError("Image-Konfiguration passt nicht zum Manifest: %d diff_ids, %d Layer",
                              len(c.diff_ids), len(c.layers))
         unp = Unpacker(staging, max_bytes=max_bytes, max_entries=max_entries, tmpdir=tmpdir or staging)
+        unp.budget = _Budget(max_bytes + STREAM_SLACK)       # decompressed bytes of all layers together
         for i, (name, digest, _mt) in enumerate(c.layers):
             what = digest or name
             if not src.exists(name):
                 raise ImageError("Layer-Blob fehlt im Archiv: %s", what)
             stream, raw, proc = _layer_stream(src, name, digest, unp, tmpfiles)
-            diff = _Reader(stream, c.diff_ids[i].split(":", 1)[0] if c.diff_ids else "sha256",
-                           cap=max_bytes + 64 * 1024 * 1024, what=what)
+            diff = _Reader(stream, c.diff_ids[i].split(":", 1)[0] if c.diff_ids else "sha256", what=what,
+                           budget=unp.budget)
             try:
                 unp.apply(io.BufferedReader(diff, CHUNK), what)
                 diff.drain()
@@ -696,11 +822,7 @@ def unpack(path, staging, ref=None, platform=None, max_bytes=DEFAULT_MAX_BYTES, 
         meta = unp.finish()
     finally:
         src.close()
-        for t in tmpfiles:
-            try:
-                os.unlink(t)
-            except OSError:
-                pass
+        _unlink_all(tmpfiles)
     cfg = c.cfg or {}
     refname = next((n for n in c.names if n and ":" in n.rsplit("/", 1)[-1] or "@" in n), None) or \
         next((n for n in c.names if n), "")
@@ -708,6 +830,14 @@ def unpack(path, staging, ref=None, platform=None, max_bytes=DEFAULT_MAX_BYTES, 
             "format": fmt, "layers": len(c.layers),
             "architecture": ELF_ARCH.get(str(cfg.get("architecture") or ""), str(cfg.get("architecture") or ""))}
     return info, meta, list(unp.notes)
+
+
+def _unlink_all(paths):
+    for t in paths:
+        try:
+            os.unlink(t)
+        except OSError:
+            pass
 
 
 def looks_like_image(path):

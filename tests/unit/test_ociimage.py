@@ -515,7 +515,9 @@ def test_cli_image_scan_finds_p1_key_with_image_owner(scanned):
     assert "/srv/app/key.pem" in report and "postgres -rw-r--r--" in report
     assert "old-key.pem" not in report, "opaque whiteout must hide the lower layer"
     assert "fehlgeschlagen" not in report
-    assert "Image registry.example/app:1.4 (app.tar)" in report
+    assert "Image registry.example/app:1.4 (app.tar)" in report and "(`--image`)" in report
+    rows = (scanned["out"] / "findings.csv").read_text()
+    assert any("/srv/app/key.pem" in line and line.startswith("P1") for line in rows.splitlines()), rows[:2000]
     assert "Image entpacken: 1 Geraetedateien" in report
 
 
@@ -547,13 +549,13 @@ def _cli(*args, env=None):
                           timeout=120, env=env)
 
 
-def test_cli_image_errors_exit_2_without_output(tmp_path):
+def test_cli_image_errors_exit_3_without_output(tmp_path):
     tmpd = tmp_path / "tmpd"
     tmpd.mkdir()
     env = dict(os.environ, TMPDIR=str(tmpd))
     two = docker_archive(tmp_path / "two.tar", [(["app:1.4"], BASE), (["db:16"], BASE[:1])])
     r = _cli("--image", two, "-o", str(tmp_path / "o1"), env=env)
-    assert r.returncode == 2 and "app:1.4" in r.stderr and "db:16" in r.stderr and "--image-ref" in r.stderr
+    assert r.returncode == 3 and "app:1.4" in r.stderr and "db:16" in r.stderr and "--image-ref" in r.stderr
     assert not (tmp_path / "o1").exists() and os.listdir(str(tmpd)) == []
     r = _cli("--image", two, "--root", str(tmp_path), "-o", str(tmp_path / "o2"))
     assert r.returncode == 2 and "--root" in r.stderr
@@ -561,7 +563,190 @@ def test_cli_image_errors_exit_2_without_output(tmp_path):
     assert r.returncode == 2 and "--image" in r.stderr
     (tmp_path / "junk").write_text("not a tar")
     r = _cli("--image", str(tmp_path / "junk"), "-o", str(tmp_path / "o4"), "--lang", "en", env=env)
-    assert r.returncode == 2 and "not an image archive" in r.stderr and os.listdir(str(tmpd)) == []
+    assert r.returncode == 3 and "not an image archive" in r.stderr and os.listdir(str(tmpd)) == []
     lay = oci_layout(tmp_path / "lay", [oci_image(tmp_path / "lay", BASE)])
     r = _cli("--root", lay, "-o", str(tmp_path / "o5"))
     assert r.returncode == 2 and "--image" in r.stderr
+
+
+# ------------------------------------------------------------------------------------------ review-gate regressions
+@pytest.mark.parametrize("name", [".wh.", ".wh..", ".wh...", "sub/.wh.", "sub/.wh..", "sub/.wh..."])
+def test_malformed_whiteout_names_remove_nothing(tmp_path, name):
+    (tmp_path / "SIBLING").write_text("keep")
+    u, root = apply(tmp_path, [F("sub/a", "A"), F("top", "T")], [F(name), F("sub/b", "B")])
+    assert (tmp_path / "SIBLING").read_text() == "keep"
+    t = tree(root)
+    assert t["sub/a"] == b"A" and t["top"] == b"T" and t["sub/b"] == b"B"
+    assert any("ungueltigem Namen" in n for n in u.notes)
+
+
+def test_directory_whiteout_after_its_own_children(tmp_path):
+    _, root = apply(tmp_path, [F("srv/app/a", "old"), F("srv/app/sub/b", "old")],
+                    [F("srv/app/new", "N"), F("srv/.wh.app")])
+    t = tree(root)
+    assert t["srv/app/new"] == b"N" and "srv/app/a" not in t and "srv/app/sub" not in t
+
+
+def test_oversized_extended_header_refused_before_reading(tmp_path):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        ti = tarfile.TarInfo("x")
+        ti.pax_headers = {"comment": "a" * (2 * 1024 * 1024)}
+        tf.addfile(ti, io.BytesIO(b""))
+    u = Unpacker(str(tmp_path))
+    with pytest.raises(ImageError) as e:
+        u.apply(io.BufferedReader(io.BytesIO(buf.getvalue())), "big-pax")
+    assert "beschaedigt" in e.value.msgid and "extended header" in str(e.value.args_[1])
+
+
+def test_symlink_amplification_is_bounded(tmp_path):
+    long = "/".join(["d", ".."] * 780)
+    links = [D("d")] + [S("L%d" % i, "%s/L%d" % (long, i + 1)) for i in range(40)] + [D("L40")]
+    with pytest.raises(ImageError) as e:
+        apply(tmp_path, links, [F("L0/f%d" % i, "x") for i in range(40)], max_entries=1000)
+    assert "aufwendig" in e.value.msgid
+
+
+def test_many_opaque_markers_stay_linear(tmp_path):
+    import time
+    n = 3000
+    t0 = time.time()
+    apply(tmp_path, [F("x", "1")], [D("d%d" % i) for i in range(n)] + [F(".wh..wh..opq") for _ in range(n)] +
+          [F("d%d/.wh..wh..opq" % i) for i in range(n)])
+    assert time.time() - t0 < 20
+
+
+def test_too_deep_paths_are_skipped(tmp_path):
+    u, root = apply(tmp_path, [F("/".join(["a"] * 300) + "/f", "deep"), F("ok", "1")])
+    assert tree(root)["ok"] == b"1" and any("256" in n for n in u.notes)
+    assert max(dp.count("/") for dp, _, _ in os.walk(root)) - root.count("/") <= 257
+
+
+def test_bad_header_values_do_not_crash(tmp_path):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        ti = tarfile.TarInfo("etc/f")
+        ti.size = 1
+        ti.pax_headers = {"mtime": "1e400"}
+        tf.addfile(ti, io.BytesIO(b"x"))
+    root = tmp_path / "r"
+    root.mkdir()
+    u = Unpacker(str(root))
+    try:
+        u.apply(io.BufferedReader(io.BytesIO(buf.getvalue())), "t")
+    except ImageError:
+        pass                                    # refusing the layer is fine, a traceback is not
+    u.finish()
+
+
+def test_empty_layer_blob_is_an_empty_layer(tmp_path):
+    root = tmp_path / "r"
+    root.mkdir()
+    u = Unpacker(str(root))
+    u.apply(io.BufferedReader(io.BytesIO(b"")), "empty")
+    assert u.finish() == {str(root): ociimage.DIR_META}
+
+
+def test_digest_prefix_of_index_and_config_selects(tmp_path):
+    lay = tmp_path / "lay"
+    a = oci_image(lay, [[F("arch", "amd64")]], name=None)
+    idx = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                      "manifests": [a]}).encode()
+    idg = write_blob(lay, idx)
+    oci_layout(lay, [{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": idg, "size": len(idx)}])
+    man = json.loads(open(os.path.join(str(lay), "blobs", "sha256", a["digest"][7:])).read())
+    for ref in (idg[:19], man["config"]["digest"][:19], a["digest"][:19]):
+        st = tmp_path / ref.replace(":", "_")
+        st.mkdir()
+        unpack(str(lay), str(st), ref=ref)
+        assert tree(str(st))["arch"] == b"amd64"
+
+
+def test_malformed_documents_are_image_errors(tmp_path):
+    lay = tmp_path / "lay"
+    desc = oci_image(lay, BASE)
+    desc["platform"] = "linux/amd64"
+    desc["annotations"] = ["x"]
+    oci_layout(lay, [desc])
+    st = tmp_path / "st"
+    st.mkdir()
+    unpack(str(lay), str(st))                    # odd but harmless shapes are ignored
+    lay2 = tmp_path / "lay2"
+    oci_layout(lay2, [{"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                       "digest": write_blob(lay2, json.dumps({"config": {"digest": 5}, "layers": []}).encode())}])
+    with pytest.raises(ImageError):
+        unpack(str(lay2), str(st))
+
+
+def test_legacy_archive_without_diff_ids_is_refused(tmp_path):
+    raw = layer(BASE[0])
+    cfg = json.dumps({"architecture": "amd64", "os": "linux"}).encode()
+    files = {sha(cfg)[7:] + ".json": cfg, "l/layer.tar": raw,
+             "manifest.json": json.dumps([{"Config": sha(cfg)[7:] + ".json", "RepoTags": ["x:1"],
+                                           "Layers": ["l/layer.tar"]}]).encode()}
+    p = tmp_path / "a.tar"
+    with tarfile.open(str(p), "w") as tf:
+        for n, b in files.items():
+            ti = tarfile.TarInfo(n)
+            ti.size = len(b)
+            tf.addfile(ti, io.BytesIO(b))
+    with pytest.raises(ImageError) as e:
+        unpack(str(p), str(tmp_path))
+    assert "diff_ids" in e.value.msgid
+
+
+def test_outer_symlink_member_loop_is_an_image_error(tmp_path):
+    p = tmp_path / "loop.tar"
+    man = json.dumps([{"Config": "c.json", "RepoTags": ["x:1"], "Layers": ["l0.tar"]}]).encode()
+    with tarfile.open(str(p), "w") as tf:
+        ti = tarfile.TarInfo("manifest.json")
+        ti.size = len(man)
+        tf.addfile(ti, io.BytesIO(man))
+        for a, b in (("l0.tar", "l1.tar"), ("l1.tar", "l0.tar"), ("c.json", "l0.tar")):
+            ti = tarfile.TarInfo(a)
+            ti.type, ti.linkname = tarfile.SYMTYPE, b
+            tf.addfile(ti)
+    with pytest.raises(ImageError):
+        unpack(str(p), str(tmp_path))
+
+
+def test_sigterm_removes_the_unpack_directory(tmp_path):
+    import signal
+    import time
+    big = [[F("zero", b"\0" * (300 * 1024 * 1024))]]
+    lay = oci_layout(tmp_path / "lay", [oci_image(tmp_path / "lay", big)])
+    tmpd = tmp_path / "tmpd"
+    tmpd.mkdir()
+    p = subprocess.Popen([sys.executable, "-m", "pqcinv", "--image", lay, "-o", str(tmp_path / "o")], cwd=ROOT,
+                         env=dict(os.environ, TMPDIR=str(tmpd)), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.time() + 30
+    while time.time() < deadline and not any(n.startswith("pqcinv-image-") for n in os.listdir(str(tmpd))):
+        time.sleep(0.02)
+    p.send_signal(signal.SIGTERM)
+    p.communicate(timeout=120)
+    assert os.listdir(str(tmpd)) == []
+
+
+def test_decompressed_bytes_are_capped_over_all_layers(tmp_path, monkeypatch):
+    # data that is never written (here: payload of skipped device entries) still counts against the budget
+    monkeypatch.setattr(ociimage, "STREAM_SLACK", 0)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        ti = tarfile.TarInfo("pad")
+        ti.type, ti.size = b"Z", 600 * 1024                 # unknown type: tarfile streams its data, nothing created
+        tf.addfile(ti, io.BytesIO(b"\0" * ti.size))
+    raw = buf.getvalue()
+    lay = tmp_path / "lay"
+    blob = gzip.compress(raw, mtime=0)
+    cfg = config([sha(raw)] * 3)
+    ld = {"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": write_blob(lay, blob),
+          "size": len(blob)}
+    man = json.dumps({"schemaVersion": 2, "config": {"digest": write_blob(lay, cfg), "size": len(cfg)},
+                      "layers": [ld] * 3}).encode()
+    oci_layout(lay, [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": write_blob(lay, man),
+                      "size": len(man)}])
+    st = tmp_path / "st"
+    st.mkdir()
+    with pytest.raises(ImageError) as e:
+        unpack(str(lay), str(st), max_bytes=1024 * 1024)
+    assert "--image-max-gb" in e.value.msgid

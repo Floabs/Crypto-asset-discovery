@@ -16,6 +16,7 @@ from .output import build_cbom, build_report, prioritize, summary, write_csv
 from .sarif import SARIF_RESULT_LIMIT, build_sarif
 from .scanners import configs, keys, runtime, secrets, software
 
+EXIT_IMAGE = 3          # --image input not scannable (corrupt, tampered, ambiguous, too large): no inventory written
 MODULES = ["libs", "binaries", "keys", "configs", "runtime", "secrets", "sbom"]
 
 
@@ -178,7 +179,18 @@ def _scan_image(args, t):
     import shutil
     import sys
     import tempfile
+    import signal
     from .ociimage import ImageError, unpack
+
+    def _terminate(signum, frame):          # SIGTERM/SIGHUP (timeout, CI cancel): leave through the finally below
+        raise SystemExit(128 + signum)
+    old_handlers = {}
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            try:
+                old_handlers[sig] = signal.signal(sig, _terminate)
+            except (ValueError, OSError):   # not the main thread
+                pass
     staging = tempfile.mkdtemp(prefix="pqcinv-image-")
     try:
         os.chmod(staging, 0o700)
@@ -190,13 +202,15 @@ def _scan_image(args, t):
                                        max_bytes=args.image_max_gb * 1024 ** 3, tmpdir=staging)
         except ImageError as ex:
             print("pqc-inventory: " + t(ex.msgid, *ex.args_), file=sys.stderr)
-            return 2
+            return EXIT_IMAGE
         except OSError as ex:
             print("pqc-inventory: " + t("Image nicht entpackbar: %s", "%s" % (ex.strerror or ex)), file=sys.stderr)
-            return 2
+            return EXIT_IMAGE
         return _scan(args, t, rootfs, fs_meta=meta, image=info, image_notes=notes)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        for sig, h in old_handlers.items():
+            signal.signal(sig, h)
 
 
 def _safe_label(s):

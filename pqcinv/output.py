@@ -616,6 +616,10 @@ def build_report(ctx, cbom_name):
     if getattr(ctx, "live", True):
         L.append(t("- Scan ist **read-only**; einzige Netzzugriffe sind optionale Handshakes gegen lauschende Dienste "
                    "auf diesem Host (`--no-probe` schaltet ab)."))
+    elif _img(ctx, "source"):
+        L.append(t("- Image-Scan (`--image`) ist **read-only** und vollstaendig offline: das Archiv wird nur gelesen, "
+                   "die Layer werden in ein privates Temp-Verzeichnis entpackt und danach geloescht, nichts aus dem "
+                   "Image wird ausgefuehrt."))
     else:
         L.append(t("- Image-Scan (`--root`) ist **read-only** und vollstaendig offline: keine Netzzugriffe, nichts aus "
                    "dem Image wird ausgefuehrt."))

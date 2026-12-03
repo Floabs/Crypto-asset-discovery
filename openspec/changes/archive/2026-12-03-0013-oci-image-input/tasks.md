@@ -18,5 +18,5 @@
 
 - [x] 3.1 Distro test: `docker save` each distribution container (committed) and scan it with `--image`
 - [x] 3.2 README: `--image` usage (docker save, podman save, skopeo), `$TMPDIR`, limits
-- [ ] 3.3 Independent review gates (correctness, security, spec compliance) + real image scan
-- [ ] 3.4 Update the ROADMAP.md row of 0013 (status + evidence)
+- [x] 3.3 Independent review gates (correctness, security, spec compliance) + real image scan - 16 findings (security 5, correctness/spec 11); all real ones fixed with regression tests: `.wh..`/`.wh...` whiteouts deleting the parent of the root, oversized PAX headers read into memory, quadratic opaque markers, symlink-chain amplification (RootFS step cap, also for --root), no total decompression cap (duplicate layers, compressed outer archive re-decompressed per member), cleanup on SIGTERM and for >256-deep trees on Python < 3.13, tracebacks on malformed headers/JSON, directory whiteout order, digest prefixes of index/config, legacy archives without diff_ids, empty layers, bait symlinks in the distro archive scan, exit code 3 for unscannable images. Real images: `docker save` (Docker 29) of debian:12-slim and two multi-layer test images unpack identical to `docker export` (all entries: type, content, mode, uid, gid, mtime)
+- [x] 3.4 Update the ROADMAP.md row of 0013 (status + evidence)

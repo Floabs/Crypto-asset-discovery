@@ -76,9 +76,20 @@ temp directory ever becomes set-id or owned by another user. Cost: one tuple per
 ### D7 Resource caps
 - Unpacked bytes: `--image-max-gb` (default 16 GiB) counted over regular-file payload; exceeding it stops
   the scan with a message naming the option. The staging directory lives below `$TMPDIR` (documented).
-- Entries: at most 2,000,000 per image (inode bomb).
-- JSON documents: size caps (D3). Layers: at most 1,000 per manifest.
-A cap stops the scan instead of producing a silently partial inventory.
+- Decompressed bytes of all layers together: the same limit plus 256 MiB and 1.5 KiB per entry (headers,
+  padding), so one blob listed 1,000 times or a zero-filled padding member cannot burn hours of CPU.
+- A compressed outer archive (`docker save | gzip`) is decompressed once into a private file under the same
+  limit; tarfile would otherwise re-decompress it from the start for every member it seeks back to.
+- Extended headers (PAX, GNU long name/link) above 1 MiB are refused before tarfile reads them into memory
+  (tarfile reads them in one piece).
+- Path resolution: at most 4,096 components per resolution (`RootFS`, also protects `--root`) and 64 steps
+  per entry on average over the whole image (long chained symlink targets).
+- Opaque whiteouts: a directory is made opaque at most once per layer, markers below an already opaque
+  directory are no-ops (otherwise N markers cost N x layer size).
+- Depth: entries more than 256 directories deep are skipped with a note (recursive `shutil.rmtree` before
+  Python 3.13 would fail to clean up a 1,900-level tree).
+- Entries: at most 2,000,000 per image (inode bomb). JSON documents: size caps (D3). Layers: at most 1,000.
+A cap stops the scan (exit 3) instead of producing a silently partial inventory.
 
 ### D8 Compression by magic bytes
 The descriptor media type is advisory (Docker writes `.tar` media types for gzip blobs in some versions). The
@@ -104,10 +115,24 @@ CBOM metadata gets `pqcinv:scan-target=image`, `pqcinv:image-ref`, `pqcinv:image
 `pqcinv:image-platform`. If the image has no `/etc/hostname`, the hostname is the ref; architecture falls back
 to the config's `architecture` when the image has no ELF `/bin/sh` (scratch/distroless).
 
-### D11 Lifecycle
+### D11 Lifecycle and exit code
 The staging directory is created with `mkdtemp` (`0700`) before the context and removed in a `finally` that
-also covers `KeyboardInterrupt` and unpack errors. Unpack errors (`ImageError`) exit with code 2 and a
-translated one-line message, before any output directory is created.
+also covers `KeyboardInterrupt`, SIGTERM/SIGHUP (turned into `SystemExit` while `--image` runs) and unpack
+errors. Unpack errors (`ImageError`, also malformed JSON shapes or headers) exit with code **3** and a
+translated one-line message, before any output directory is created. Exit 2 stays "P1 findings exist", so a CI
+gate can tell a tampered image from a risky one (argparse usage errors keep their exit 2, as before).
+
+### D12 Whiteout names and integrity gaps (review gate)
+- `.wh.`, `.wh..` and `.wh...` would name the directory itself or its parent: skipped with a note (containerd
+  rejects them as invalid whiteouts).
+- A plain whiteout of a directory that the same layer already wrote below keeps the layer's entries and
+  removes only lower-layer content (same walk as an opaque marker): order-independent like D5.
+- Legacy Docker archives carry no layer digests; without `rootfs.diff_ids` in the config the input is refused
+  instead of being scanned unverified (`manifest.json` itself carries no digest in that format, so the chain
+  starts at the config).
+- A 0-byte layer blob is an empty layer (as in containerd).
+- `--image-ref sha256:<prefix>` matches the index, manifest and config digests, so the ID shown by
+  `docker images` works with both the containerd and the classic image store.
 
 ## Risks / Trade-offs
 

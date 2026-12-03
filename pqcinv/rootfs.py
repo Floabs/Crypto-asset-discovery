@@ -23,6 +23,7 @@ import tempfile
 from collections import deque
 
 MAX_LINKS = 40          # Linux MAXSYMLINKS
+MAX_STEPS = 4096        # path components processed per resolution (long symlink targets amplify the work)
 MAX_TEXT = 64 * 1024 * 1024     # default cap of read_text: a sparse 100 GB file in an image must not exhaust memory
 MAX_TOOL_FILE = 256 * 1024 * 1024
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
@@ -39,6 +40,7 @@ class RootFS:
         # image archives (0013): the image's own mode bits, uid, gid and mtime per host path; on disk the unpacked
         # files are private to the scanning user, so lstat/stat report these values instead
         self._meta = meta or None
+        self.steps = 0          # path components processed by resolve() so far (work accounting, 0013)
 
     # ------------------------------------------------------------------ paths
     def exclude(self, *host_dirs):
@@ -57,8 +59,13 @@ class RootFS:
         parts = deque(p for p in path.split("/"))
         done = []
         links = 0
+        steps = 0
         while parts:
             c = parts.popleft()
+            steps += 1
+            if steps > MAX_STEPS:
+                self.steps += steps
+                return None
             if c in ("", "."):
                 continue
             if c == "..":
@@ -76,6 +83,7 @@ class RootFS:
             if stat.S_ISLNK(st.st_mode) and (follow or parts):
                 links += 1
                 if links > MAX_LINKS:
+                    self.steps += steps
                     return None
                 try:
                     target = os.readlink(cand)
@@ -86,6 +94,7 @@ class RootFS:
                 parts.extendleft(reversed(target.split("/")))
                 continue
             done.append(c)
+        self.steps += steps
         return os.path.join(self.root, *done) if done else self.root
 
     def guest(self, host_path):

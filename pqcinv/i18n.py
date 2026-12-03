@@ -440,6 +440,20 @@ EN = {
         'device files, FIFOs and sockets',
     'Hardlinks ohne Ziel im Image':
         'hardlinks without a target in the image',
+    'Eintraege mit ungueltigem Namen (z. B. Whiteout .wh..)':
+        'entries with an invalid name (e.g. whiteout .wh..)',
+    'Eintraege tiefer als 256 Verzeichnisebenen':
+        'entries deeper than 256 directory levels',
+    'Image zu aufwendig zu entpacken (Symlink-Ketten): mehr als %d Aufloesungsschritte':
+        'image too expensive to unpack (symlink chains): more than %d resolution steps',
+    'Image-Konfiguration %s ohne rootfs.diff_ids: Layer nicht pruefbar':
+        'image configuration %s without rootfs.diff_ids: layers cannot be verified',
+    'Image-Manifest %s hat kein erwartetes Format':
+        'image manifest %s has an unexpected format',
+    'Image-Archiv hat ein unerwartetes Format (%s: %s)':
+        'image archive has an unexpected format (%s: %s)',
+    '- Image-Scan (`--image`) ist **read-only** und vollstaendig offline: das Archiv wird nur gelesen, die Layer werden in ein privates Temp-Verzeichnis entpackt und danach geloescht, nichts aus dem Image wird ausgefuehrt.':
+        '- The image scan (`--image`) is **read-only** and fully offline: the archive is only read, the layers are unpacked into a private temporary directory that is deleted afterwards, nothing from the image is executed.',
     'Eintraege unter einer Datei statt einem Verzeichnis':
         'entries below a file instead of a directory',
     'leere Symlinks':
