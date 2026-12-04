@@ -36,6 +36,10 @@ class Context:
         # every file access of every scanner goes through fs; image mode (root != /) confines it to the
         # scanned tree and never describes the host (openspec change 0008-container-image-scan)
         self.fs = RootFS(root, exclude=(self.out, self.tmp), meta=fs_meta)
+        if self.fs.live:
+            # the tool's own code (e.g. /opt/pqc-inventory/pqcinv) holds rule patterns and sample strings, not host
+            # material: gitleaks reported it as plaintext secrets (0017)
+            self.fs.exclude(os.path.dirname(os.path.abspath(__file__)))
         self.image = image      # image archive / OCI layout description (0013): ref, digest, platform, source
         self.live = self.fs.live
         self.started = datetime.datetime.now(datetime.timezone.utc)

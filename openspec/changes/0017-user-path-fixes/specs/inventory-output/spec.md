@@ -18,6 +18,14 @@ Every scan output directory SHALL contain the marker file `.pqc-inventory-output
 - WHEN a scan covers it
 - THEN the directory is scanned
 
+### Requirement: Own code is not host material
+On the live host the scan SHALL NOT report files of the running pqc-inventory package itself.
+
+#### Scenario: Installed tool with gitleaks
+- GIVEN pqc-inventory installed in /opt/pqc-inventory and gitleaks reporting a rule table in /opt/pqc-inventory/pqcinv/sarif.py
+- WHEN the host is scanned
+- THEN no finding lies in /opt/pqc-inventory/pqcinv
+
 ### Requirement: Distinct priority examples
 The examples of a priority table row SHALL be distinct places; the count SHALL remain the number of findings.
 

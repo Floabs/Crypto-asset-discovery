@@ -136,3 +136,37 @@ def test_priority_examples_list_each_place_once(tmp_path):
     for ln in rows:
         assert ln.count("bundle.pem") == 1, ln
         assert "| 4 |" in ln, ln
+
+
+def test_gitleaks_results_are_filtered_like_the_builtin_rules(tmp_path):
+    # with gitleaks installed (install.sh default) the fresh-container scan reported the tool's own code in
+    # /opt/pqc-inventory, its __pycache__ and the clone's tests as P2 "plaintext secret, world-readable"
+    import pqcinv
+    home = tmp_path / "home"
+    (home / "app").mkdir(parents=True)
+    (home / "clone" / "tests").mkdir(parents=True)
+    old = home / "old-scan"
+    (old / "raw").mkdir(parents=True)
+    mark_output(str(old))
+    own = os.path.dirname(os.path.abspath(pqcinv.__file__))
+    files = {"real": str(home / "app" / "app.env"), "test": str(home / "clone" / "tests" / "t.py"),
+             "old": str(old / "cbom.cdx.json"), "own": os.path.join(own, "sarif.py"),
+             "pyc": str(home / "app" / "__pycache__" / "x.cpython-312.pyc")}
+    for p in (files["real"], files["test"]):
+        open(p, "w").write("x\n")
+    report = json.dumps([{"File": p, "StartLine": 1, "RuleID": "generic-api-key", "Description": k}
+                         for k, p in sorted(files.items())])
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "gitleaks"
+    fake.write_text("#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --report-path ] && { shift; cat > \"$1\" <<'J'\n"
+                    + report + "\nJ\n}; shift; done\nexit 0\n")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    r = subprocess.run([sys.executable, "-m", "pqcinv", "-o", str(out), "-m", "secrets", "--secret-paths", str(home),
+                        "--secrets-tool", "gitleaks", "--no-probe"], cwd=ROOT, capture_output=True, text=True,
+                       timeout=300, env=dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"]))
+    assert r.returncode in (0, 2), r.stdout + r.stderr
+    rows = {r["path"]: r["priority"] for r in csv.DictReader((out / "findings.csv").open(), delimiter=";")}
+    assert set(rows) == {files["real"], files["test"]}, rows
+    assert rows[files["test"]].startswith("P4") and not rows[files["real"]].startswith("P4")

@@ -16,7 +16,11 @@ a second scan, `diff`, `merge`, `ssh`, `--image`, `--lang`, SARIF/HTML) found:
    examples (one bundle, many certificates).
 4. **Misleading installer message.** When the GitHub API refused the version lookup (403: unauthenticated rate
    limit of 60 calls per hour and address, shared NAT, CI), install.sh logged "architecture/version unknown".
-5. **README gaps.** Minimal systems and containers have neither `git` nor `sudo`; where the output lands; how to
+5. **gitleaks results were not filtered like the built-in rules.** With gitleaks installed (the install.sh
+   default) the scan reported pqc-inventory's own code in `/opt/pqc-inventory/pqcinv` (rule tables), its
+   `__pycache__` and the clone's `tests/` as P2 plaintext secrets; the built-in rules skip caches and binaries
+   and rate test/vendor code P4.
+6. **README gaps.** Minimal systems and containers have neither `git` nor `sudo`; where the output lands; how to
    pin syft/gitleaks versions; how to update and uninstall.
 
 Everything else on the path worked: install, scan (root and unprivileged), `diff` exit codes, `ssh` with
@@ -30,6 +34,9 @@ Everything else on the path worked: install, scan (root and unprivileged), `diff
   merges); results of external tools that walk by themselves (gitleaks) are dropped when they lie in this scan's
   output/temp directory or in such an earlier output (`RootFS.in_scan_output`). The report lists the skipped
   directories as a note, so a planted marker cannot hide a directory unnoticed.
+- gitleaks findings pass the same file filter as the built-in rules (binary extensions, `node_modules`,
+  `site-packages`, `.cache`, `.git/objects`, `__pycache__`) and get the same test/vendor classification (P4);
+  on the live host the tool's own package directory is excluded from the scan.
 - `system_info` notes missing core tools (openssl, ssh-keygen, gpg, readelf; on the live host also ssh, ss,
   gnutls-cli).
 - Priority table examples are distinct places; the count stays per finding.
@@ -43,6 +50,7 @@ Everything else on the path worked: install, scan (root and unprivileged), `diff
 ### Modified Capabilities
 - `inventory-output`: earlier outputs are not scanned; priority examples are distinct places.
 - `host-platform-support`: missing core tools are noted; installer version lookup fallback.
+- `secret-detection`: gitleaks findings filtered and classified like the built-in rules.
 
 ## Impact
 
