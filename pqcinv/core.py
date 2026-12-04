@@ -15,7 +15,7 @@ import tempfile
 
 from . import classify
 from .i18n import DEFAULT_LANG, Translator
-from .rootfs import RootFS
+from .rootfs import RootFS, mark_output
 
 
 class Context:
@@ -25,6 +25,7 @@ class Context:
         self.out = os.path.abspath(out_dir)
         self.raw = os.path.join(self.out, "raw")
         os.makedirs(self.raw, exist_ok=True)
+        mark_output(self.out)       # later scans skip this directory (0017)
         self.roots = roots
         self.max_file = max_file_mb * 1024 * 1024
         self.probe_network = probe_network
@@ -35,6 +36,10 @@ class Context:
         # every file access of every scanner goes through fs; image mode (root != /) confines it to the
         # scanned tree and never describes the host (openspec change 0008-container-image-scan)
         self.fs = RootFS(root, exclude=(self.out, self.tmp), meta=fs_meta)
+        if self.fs.live:
+            # the tool's own code (e.g. /opt/pqc-inventory/pqcinv) holds rule patterns and sample strings, not host
+            # material: gitleaks reported it as plaintext secrets (0017)
+            self.fs.exclude(os.path.dirname(os.path.abspath(__file__)))
         self.image = image      # image archive / OCI layout description (0013): ref, digest, platform, source
         self.live = self.fs.live
         self.started = datetime.datetime.now(datetime.timezone.utc)

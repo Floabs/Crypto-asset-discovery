@@ -42,6 +42,12 @@ def redact(s):
     return (s[:4] + "..." + "(%d Zeichen)" % len(s)) if len(s) > 8 else "***"
 
 
+def _skipped_file(path):
+    """Binary/archive files and package caches: never reported as secrets, by the built-in rules or gitleaks."""
+    return path.endswith(TEXT_EXT_SKIP) or any(d in path for d in ("/node_modules/", "/site-packages/", "/.cache/",
+                                                                     "/.git/objects/", "/__pycache__/"))
+
+
 def scan_gitleaks(ctx, roots):
     found = 0
     fs = ctx.fs
@@ -70,8 +76,15 @@ def scan_gitleaks(ctx, roots):
                 if rel == ".." or rel.startswith("../"):
                     continue
                 path = (root.rstrip("/") or "") + "/" + rel
+            elif not os.path.isabs(path):
+                path = os.path.join(hroot, path)
+            if fs.in_scan_output(path):     # gitleaks walks by itself: this and earlier pqc-inventory outputs (0017)
+                continue
+            if _skipped_file(path):         # same files the built-in rules leave out (0017)
+                continue
             ctx.inv.add("secret", d.get("RuleID", "secret"), key=("secret", path, d.get("StartLine"), d.get("RuleID")),
                         path=path, line=d.get("StartLine"), rule=d.get("Description") or d.get("RuleID"),
+                        test_material=bool(CODE_OR_TEST.search(path)),
                         hint="REDACTED (gitleaks)", tool="gitleaks", file=file_meta(path, fs),
                         package=ctx.pkg_of(path), status="unknown")
             found += 1
@@ -84,9 +97,7 @@ def scan_builtin(ctx, roots, skip_lines=frozenset()):
     ctx.cmdlog.write("$ python: eingebaute Secret-Regeln (%s) ueber %s\n" % (", ".join(n for n, _ in RULES), " ".join(roots)))
     fs = ctx.fs
     for path, st in iter_files(roots, skip=SKIP_DIRS + ("/etc/ssl/certs", "/usr/share"), fs=fs):
-        if st.st_size == 0 or st.st_size > min(ctx.max_file, 1024 * 1024) or path.endswith(TEXT_EXT_SKIP):
-            continue
-        if "/node_modules/" in path or "/site-packages/" in path or "/.cache/" in path or "/.git/objects/" in path:
+        if st.st_size == 0 or st.st_size > min(ctx.max_file, 1024 * 1024) or _skipped_file(path):
             continue
         try:
             with fs.open(path, "rb") as f:

@@ -521,8 +521,10 @@ def build_report(ctx, cbom_name):
                                 if parts[0].startswith("Sofort") and len(parts) > 1 else tx(parts[0]))
                 if r not in rec:
                     rec.append(r)
-            sample = ", ".join("`%s`" % _short(a.get("path") or asset_name(a, t)) for a in lst[:3]) + \
-                (" ... (+%d)" % (len(lst) - 3) if len(lst) > 3 else "")
+            # distinct places (a CA bundle holds many certificates under one path, 0017); the count stays per finding
+            places = list(dict.fromkeys(_short(a.get("path") or asset_name(a, t)) for a in lst))
+            sample = ", ".join("`%s`" % x for x in places[:3]) + \
+                (" ... (+%d)" % (len(places) - 3) if len(places) > 3 else "")
             rows.append((tx(why), kind, len(lst), sample, " / ".join(rec[:2])))
         L.append(_t(rows, [t("Befund"), t("Art"), t("Anzahl"), t("Beispiele"), t("Empfehlung")]))
         L.append("")

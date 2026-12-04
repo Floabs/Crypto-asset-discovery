@@ -434,6 +434,11 @@ EN = {
     "innerhalb des Images aufgeloest":
         "Image scan of %s: offline, nothing from the image is executed; paths are paths inside the image, symlinks "
         "are resolved inside the image",
+    # ------------------------------------------------------------------ user-path fixes (0017)
+    "Fruehere pqc-inventory-Ausgaben nicht gescannt (%d): %s":
+        "Earlier pqc-inventory outputs not scanned (%d): %s",
+    "Werkzeuge nicht installiert, weniger Ergebnisse: %s - install.sh installiert sie":
+        "Tools not installed, fewer results: %s - install.sh installs them",
     "Image mit rpm-Datenbank, aber rpm ist auf dem scannenden Host nicht installiert - Paketzuordnung entfaellt":
         "Image with an rpm database, but rpm is not installed on the scanning host - no package attribution",
     "Nicht als root gestartet: Dateien im Image, die nur root lesen darf (z. B. /etc/shadow, private Schluessel), "

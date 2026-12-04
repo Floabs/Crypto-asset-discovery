@@ -26,6 +26,11 @@ MAX_LINKS = 40          # Linux MAXSYMLINKS
 MAX_STEPS = 4096        # path components processed per resolution (long symlink targets amplify the work)
 MAX_TEXT = 64 * 1024 * 1024     # default cap of read_text: a sparse 100 GB file in an image must not exhaust memory
 MAX_TOOL_FILE = 256 * 1024 * 1024
+# Output directories of pqc-inventory (scan, merge, diff, ssh) carry this marker file. Later scans do not walk
+# them: a previous report or CBOM is not crypto material of the host and would otherwise be reported again
+# (change 0017). Outputs written before the marker existed are recognised by cbom.cdx.json + summary.json.
+OUTPUT_MARKER = ".pqc-inventory-output"
+_LEGACY_OUTPUT = ("cbom.cdx.json", "summary.json")
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
 
 
@@ -41,6 +46,8 @@ class RootFS:
         # files are private to the scanning user, so lstat/stat report these values instead
         self._meta = meta or None
         self.steps = 0          # path components processed by resolve() so far (work accounting, 0013)
+        self.skipped_outputs = set()    # guest paths of earlier pqc-inventory outputs not walked (0017)
+        self._output_cache = {}
 
     # ------------------------------------------------------------------ paths
     def exclude(self, *host_dirs):
@@ -271,6 +278,10 @@ class RootFS:
         """os.walk(top, followlinks=False) yielding guest paths under the requested prefix."""
         if self.live:
             for dp, dns, fns in os.walk(top, followlinks=False):
+                if is_scan_output(fns):
+                    self.skipped_outputs.add(dp)
+                    dns[:] = []
+                    continue
                 self._prune(dp, dns)
                 yield dp, dns, fns
             return
@@ -295,8 +306,41 @@ class RootFS:
                 else:
                     f2.append(n)
             dns[:], fns[:] = d2, f2
+            if is_scan_output(fns):
+                self.skipped_outputs.add(gdp)
+                dns[:] = []
+                continue
             self._prune(dp, dns)
             yield gdp, dns, fns
+
+    def in_scan_output(self, path):
+        """True if the guest path lies in an excluded directory (this scan's output/temp dir) or in an earlier
+        pqc-inventory output directory. For results of external tools (gitleaks) that walk the tree themselves."""
+        d = os.path.dirname(path.rstrip("/")) or "/"
+        seen = []
+        hit = None
+        while True:
+            if d in self._output_cache:
+                hit = self._output_cache[d]
+                break
+            seen.append(d)
+            host = d if self.live else self.resolve(d)
+            if host and (os.path.abspath(host) in self._exclude or os.path.realpath(host) in self._exclude):
+                hit = ""            # this scan's own output/temp directory: dropped, not reported
+                break
+            if host and (os.path.isfile(os.path.join(host, OUTPUT_MARKER))
+                         or all(os.path.isfile(os.path.join(host, n)) for n in _LEGACY_OUTPUT)):
+                hit = d
+                break
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+        for x in seen:
+            self._output_cache[x] = hit
+        if hit:
+            self.skipped_outputs.add(hit)
+        return hit is not None
 
     def _prune(self, dp, dns):
         if self._exclude:
@@ -365,3 +409,18 @@ class RootFS:
             if len(f) >= 3 and re.match(r"^\d+$", f[2]) and f[0]:
                 m.setdefault(int(f[2]), f[0])
         return m
+
+
+def is_scan_output(names):
+    """A directory listing (file names) that belongs to a pqc-inventory output directory."""
+    names = set(names)
+    return OUTPUT_MARKER in names or all(n in names for n in _LEGACY_OUTPUT)
+
+
+def mark_output(directory):
+    """Write the output marker into a pqc-inventory output directory (best effort)."""
+    try:
+        with open(os.path.join(directory, OUTPUT_MARKER), "w", encoding="utf-8") as f:
+            f.write("pqc-inventory output directory: later pqc-inventory scans do not scan this directory.\n")
+    except OSError:
+        pass

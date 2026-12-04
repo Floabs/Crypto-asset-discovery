@@ -20,7 +20,28 @@ sudo ./install.sh
 sudo pqc-inventory -o /root/cbom-$(hostname)
 ```
 
-Ohne Installation (nur Python 3.8+ und Standardwerkzeuge): `sudo python3 -m pqcinv -o ausgabe/`
+`install.sh --run` legt die Ausgabe im aktuellen Verzeichnis als `pqc-inventory-<host>-<datum>/` ab (Eigentümer
+root). Spätere Scans überspringen frühere Ausgaben von pqc-inventory, auch wenn sie unter `/home` oder `/root` liegen,
+und nennen sie im Report.
+
+Minimale Systeme und Container haben oft weder `git` noch `sudo`: als root `apt-get install git` (bzw. `dnf`,
+`zypper`, `pacman -S`, `apk add`) oder ohne git das Archiv holen und `sudo` weglassen:
+
+```bash
+curl -fsSL https://github.com/Floabs/Crypto-asset-discovery/archive/refs/heads/main.tar.gz | tar -xz
+cd Crypto-asset-discovery-main && ./install.sh --run      # als root
+```
+
+Ohne Installation (nur Python 3.8+): `sudo python3 -m pqcinv -o ausgabe/`. Was dabei an Werkzeugen fehlt (openssl,
+ssh-keygen, gpg, readelf, ssh, ss, gnutls-cli), steht im Report unter *Methodik*; der Scan findet dann weniger.
+
+`install.sh` holt syft und gitleaks über die GitHub-Releases (Prüfsumme wird verifiziert). Ist GitHub nicht
+erreichbar, läuft der Scan mit den eingebauten Ersatzverfahren; Versionen festlegen mit
+`SYFT_VERSION=… GITLEAKS_VERSION=… ./install.sh`, nur Distributionspakete mit `--no-external`.
+
+**Aktualisieren:** im Klon `git pull && sudo ./install.sh`. **Deinstallieren:**
+`sudo rm -rf /opt/pqc-inventory /usr/local/bin/pqc-inventory` (dazu `/usr/local/bin/syft` und
+`/usr/local/bin/gitleaks`, falls `install.sh` sie installiert hat; die Distributionspakete bleiben).
 
 ## Unterstützte Distributionen
 
@@ -112,7 +133,8 @@ Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung un
 ├── findings.csv      alle Fundstellen (Excel, ;-getrennt), sortiert nach Priorität
 ├── summary.json      Kennzahlen (für Dashboards / Vergleich mehrerer Hosts)
 ├── commands.log      jeder ausgeführte Befehl (Nachvollziehbarkeit / Audit)
-└── raw/              Rohausgaben aller Werkzeuge
+├── raw/              Rohausgaben aller Werkzeuge
+└── .pqc-inventory-output   Markierung: spätere Scans überspringen dieses Verzeichnis
 ```
 
 Exit-Code `2`, wenn P1-Funde vorliegen (für CI/Ansible/Cron), `3`, wenn ein `--image`-Archiv nicht scanbar ist (beschädigt, manipuliert, mehrdeutig, zu groß), sonst `0`.
