@@ -15,7 +15,7 @@ import tempfile
 
 from . import classify
 from .i18n import DEFAULT_LANG, Translator
-from .rootfs import RootFS
+from .rootfs import RootFS, mark_output
 
 
 class Context:
@@ -25,6 +25,7 @@ class Context:
         self.out = os.path.abspath(out_dir)
         self.raw = os.path.join(self.out, "raw")
         os.makedirs(self.raw, exist_ok=True)
+        mark_output(self.out)       # later scans skip this directory (0017)
         self.roots = roots
         self.max_file = max_file_mb * 1024 * 1024
         self.probe_network = probe_network

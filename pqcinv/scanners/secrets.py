@@ -70,6 +70,10 @@ def scan_gitleaks(ctx, roots):
                 if rel == ".." or rel.startswith("../"):
                     continue
                 path = (root.rstrip("/") or "") + "/" + rel
+            elif not os.path.isabs(path):
+                path = os.path.join(hroot, path)
+            if fs.in_scan_output(path):     # gitleaks walks by itself: this and earlier pqc-inventory outputs (0017)
+                continue
             ctx.inv.add("secret", d.get("RuleID", "secret"), key=("secret", path, d.get("StartLine"), d.get("RuleID")),
                         path=path, line=d.get("StartLine"), rule=d.get("Description") or d.get("RuleID"),
                         hint="REDACTED (gitleaks)", tool="gitleaks", file=file_meta(path, fs),

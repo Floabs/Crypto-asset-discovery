@@ -84,7 +84,14 @@ log "python: $PY ($("$PY" -c 'import platform; print(platform.python_version())'
 # ------------------------------------------------------------ optional external tools
 arch_syft() { case "$(uname -m)" in x86_64) echo amd64;; aarch64|arm64) echo arm64;; armv7l) echo armv7;; *) echo "";; esac; }
 arch_gitleaks() { case "$(uname -m)" in x86_64) echo x64;; aarch64|arm64) echo arm64;; armv7l) echo armv7;; *) echo "";; esac; }
-latest() { curl -fsSL "https://api.github.com/repos/$1/releases/latest" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1; }
+latest() {  # repo -> newest release version; the API allows 60 unauthenticated calls per hour and address,
+  # so on 403/429 (shared NAT, CI runners) fall back to the redirect of github.com/<repo>/releases/latest
+  v=$(curl -fsSL "https://api.github.com/repos/$1/releases/latest" 2>/dev/null |
+      sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
+  [ -n "$v" ] || v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest" 2>/dev/null |
+                     sed -n 's#.*/releases/tag/v\{0,1\}\([^/]*\)$#\1#p')
+  printf '%s' "$v"
+}
 fetch_verified() {  # repo version asset checksums-file
   base="https://github.com/$1/releases/download/v$2"
   curl -fsSL -o "$TMPD/$3" "$base/$3" && curl -fsSL -o "$TMPD/$4" "$base/$4" || return 1
@@ -97,7 +104,12 @@ install_release() {  # name repo arch-fn
   command -v "$1" >/dev/null 2>&1 && return 0
   a=$($3); v=$(eval "printf '%s' \"\${$(echo "$1" | tr a-z A-Z)_VERSION:-}\"")
   [ -n "$v" ] || v=$(latest "$2" || true)
-  if [ -z "$a" ] || [ -z "$v" ]; then log "$1: architecture/version unknown, skipped"; return 0; fi
+  if [ -z "$a" ]; then log "$1: no release for architecture $(uname -m), skipped (scan uses its fallback)"; return 0; fi
+  if [ -z "$v" ]; then
+    log "$1: newest version not found (GitHub not reachable?), skipped (scan uses its fallback);"
+    log "  pin a version to retry: $(echo "$1" | tr a-z A-Z)_VERSION=x.y.z ./install.sh"
+    return 0
+  fi
   log "installing $1 $v"
   if fetch_verified "$2" "$v" "${1}_${v}_linux_${a}.tar.gz" "${1}_${v}_checksums.txt"; then
     install -m 0755 "$TMPD/$1" "$BIN/$1"

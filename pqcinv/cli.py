@@ -94,6 +94,12 @@ def system_info(ctx):
             m = re.search(r"(\d+\.\d+(?:\.\d+)?[a-z]?)", o or "")
             tools[t] = m.group(1) if m else "installiert"
     s["tools"] = tools
+    # the "without installation" path (python3 -m pqcinv) runs with whatever is installed: say what is missing
+    # instead of silently reporting less (0017); syft/gitleaks/keytool have their own notes or are optional
+    need = ["openssl", "ssh-keygen", "gpg", "readelf"] + (["ssh", "ss", "gnutls-cli"] if ctx.live else [])
+    missing = [x for x in need if not ctx.have(x)]
+    if missing:
+        ctx.note("Werkzeuge nicht installiert, weniger Ergebnisse: %s - install.sh installiert sie" % ", ".join(missing))
 
 
 def _requested_lang(argv):
@@ -280,6 +286,10 @@ def _scan(args, t, root, fs_meta=None, image=None, image_notes=()):
             import traceback
             ctx.note("Modul %s fehlgeschlagen: %s" % (name, ex))
             ctx.save_raw("errors/%s.txt" % name, traceback.format_exc())
+    skipped = sorted(p for p in ctx.fs.skipped_outputs
+                     if not ctx.live or not (p == ctx.out or p.startswith(ctx.out.rstrip("/") + "/")))
+    if skipped:
+        ctx.note("Fruehere pqc-inventory-Ausgaben nicht gescannt (%d): %s" % (len(skipped), ", ".join(skipped)))
     ctx.log("[report] Einstufung, CBOM und Report")
     prioritize(ctx)
     cbom = build_cbom(ctx)
