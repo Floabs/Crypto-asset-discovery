@@ -130,7 +130,8 @@ def uri_of(path):
 
 def fingerprint(a):
     """Stable id of a finding: its deduplication key from Inventory.add (kind, name, path or, where the scanner
-    sets one, a finer key: certificate/SSH/PGP fingerprint, SPKI, secret line), never priority or wording."""
+    sets one, a finer key such as the certificate, SSH or PGP fingerprint, SPKI or secret line), never priority or
+    wording."""
     ident = repr(a["_key"]) if a.get("_key") is not None else repr((a["kind"], a["name"], a.get("path")))
     return hashlib.sha256(ident.encode("utf-8", "backslashreplace")).hexdigest()
 

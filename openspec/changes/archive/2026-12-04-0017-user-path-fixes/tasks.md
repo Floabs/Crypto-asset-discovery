@@ -6,7 +6,8 @@
 - [x] 1.2 Note for missing core tools (de/en) - unit test with an empty PATH
 - [x] 1.3 Distinct places as priority examples - unit test with a four-certificate bundle
 - [x] 1.4 gitleaks findings: same file filter and test/vendor classification as the built-in rules, own package directory excluded - unit test with a fake gitleaks
-- [x] 1.5 install.sh: release redirect fallback, clear skip messages (shellcheck clean)
+- [x] 1.5 `pqcinv/sarif.py` docstring reworded: gitleaks matched it as generic-api-key in every copy of the source
+- [x] 1.6 install.sh: release redirect fallback, clear skip messages (shellcheck clean)
 
 ## 2. Verification
 

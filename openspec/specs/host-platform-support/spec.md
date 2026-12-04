@@ -36,11 +36,16 @@ When not run as root the tool SHALL complete the scan and state which areas were
 - THEN the report notes the missing /etc/shadow and sshd -T coverage
 
 ### Requirement: Graceful degradation
-A missing optional tool SHALL lower coverage, be recorded as a note, and never abort the scan.
+A missing optional tool SHALL lower coverage, be recorded as a note, and never abort the scan. Missing core tools (openssl, ssh-keygen, gpg, readelf; on the live host also ssh, ss, gnutls-cli) SHALL be named together in one note.
 
 #### Scenario: No syft
 - WHEN syft is not installed
 - THEN the report notes that language packages were detected heuristically
+
+#### Scenario: Run without installation on a minimal system
+- GIVEN none of the core tools is on PATH
+- WHEN `python3 -m pqcinv` scans the host
+- THEN the scan completes and the report names openssl, ssh-keygen, gpg, readelf, ssh, ss and gnutls-cli as not installed
 
 ### Requirement: Supported distribution families
 The tool SHALL install and scan on the Debian, RHEL/Fedora, SUSE, Arch and Alpine families with the same capabilities, differing only where a family lacks a tool.
@@ -294,3 +299,11 @@ A failing host SHALL NOT stop the other hosts. Re-running into the same DIR SHAL
 - GIVEN fleet/web01 already holds a scan from a previous run
 - WHEN the same command runs again
 - THEN web01 is not contacted and is listed as skipped, and only db01 is scanned
+
+### Requirement: Installer release lookup
+When install.sh cannot determine the newest syft or gitleaks release through the GitHub API, it SHALL try the release redirect of github.com, and if that fails too, skip the tool with a message that names the version variable to pin it; an unsupported architecture SHALL be reported as such.
+
+#### Scenario: API rate limit
+- GIVEN the GitHub API answers 403 to the version lookup
+- WHEN install.sh runs with external tools
+- THEN the version is taken from the releases/latest redirect, or the tool is skipped with a message naming SYFT_VERSION or GITLEAKS_VERSION, and installation continues
