@@ -198,6 +198,9 @@ if os.environ.get("PQC_E2E_EXTERNAL") == "1" and not IMAGE:
     check("system packages are not listed twice",
           not [c["name"] for c in libs if re.search(r"\((deb|rpm|alpm|apk|\?)\)$", c["name"])],
           str([c["name"] for c in libs]))
+    syft_cmd = [ln for ln in read("commands.log").splitlines() if ln.startswith("$ syft ")]
+    check("syft runs with the bounded settings of a host scan", len(syft_cmd) == 1 and
+          "--select-catalogers=-file" in syft_cmd[0] and "go/pkg/mod" in syft_cmd[0], str(syft_cmd))
 
 user = os.path.join(OUT, "scan-user", "report.md")
 if os.path.isdir(os.path.join(OUT, "scan-user")):

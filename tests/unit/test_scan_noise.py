@@ -507,7 +507,8 @@ def test_live_syft_excludes_are_relative_to_the_scanned_directory(ctx, monkeypat
 
 def test_syft_sbom_adds_only_language_packages(ctx, tmp_path, monkeypatch):
     comps = [{"type": "library", "name": "node-forge", "version": "1.3.1", "purl": "pkg:npm/node-forge@1.3.1",
-              "properties": [{"name": "syft:location:0:path", "value": "/srv/app/package-lock.json"}]},
+              "properties": [{"name": "syft:location:0:path", "value": "srv/app/package-lock.json"}]},
+             {"type": "library", "name": "node-forge", "version": "0.10.0", "purl": "pkg:npm/node-forge@0.10.0"},
              {"type": "library", "name": "github.com/cloudflare/circl", "version": "v1.3.7",
               "purl": "pkg:golang/github.com/cloudflare/circl@v1.3.7"},
              {"type": "file", "name": "/usr/lib/libssl.so.3"}]
@@ -518,4 +519,50 @@ def test_syft_sbom_adds_only_language_packages(ctx, tmp_path, monkeypatch):
                'cat %s > "${a#cyclonedx-json=}";; esac; done\n' % (tmp_path / "bom.json"))
     software.scan_syft(ctx)
     assert set(ctx.inv.libraries) == {"node-forge (npm)", "github.com/cloudflare/circl (golang)"}
-    assert ctx.inv.libraries["node-forge (npm)"]["paths"] == {"/srv/app/package-lock.json"}
+    assert ctx.inv.libraries["node-forge (npm)"]["versions"] == {"node-forge": "0.10.0, 1.3.1"}
+    assert "/srv/app/package-lock.json" in ctx.inv.libraries["node-forge (npm)"]["paths"]
+
+
+# ------------------------------------------------------------------------------------------------ 0019
+def test_syft_runs_offline_and_bounded(ctx, monkeypatch):
+    # the defaults start `go list` per go.mod: hours on a developer machine, downloads into the module cache
+    calls = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: calls.append((cmd, kw)) or "")
+    software.scan_syft(ctx)
+    cmd, kw = calls[0]
+    env = kw["env"]
+    assert env["SYFT_GOLANG_USE_PACKAGES_LIB"] == "false" and env["GOPROXY"] == "off"
+    assert env["SYFT_CACHE_DIR"].startswith(ctx.tmp)            # nothing is written into the user's home
+    assert kw["timeout"] <= 900 and kw["progress"] == "syft"
+    assert "--select-catalogers=-file" in cmd and "**/go/pkg/mod/**" in cmd
+
+
+def test_syft_cache_patterns_match_the_download_caches():
+    for d in software.SYFT_CACHES:
+        f = "/home/a/" + d + ("/cache/x/y" if d == "go/pkg/mod" else "/x/y")
+        assert software.DOWNLOAD_CACHE.match(f), d
+
+
+def test_slow_tool_shows_progress_and_stops(ctx, monkeypatch, capsys):
+    from pqcinv import core
+    monkeypatch.setattr(core, "HEARTBEAT", 0.2)
+    res = {}
+    ctx.run(["sleep", "5"], timeout=1, result=res, progress="syft")
+    out = capsys.readouterr().out
+    assert res["error"] == "timeout" and "syft laeuft noch" in out
+    assert "laeuft noch" not in open(os.path.join(ctx.out, "commands.log")).read()
+
+
+def test_diff_output_is_not_scanned(ctx, tmp_path):
+    out, mixed = tmp_path / "vergleich", tmp_path / "project"
+    for d in (out, mixed):
+        d.mkdir()
+        for n in ("diff.md", "diff.json"):
+            (d / n).write_text("x")
+    (mixed / ".env").write_text("x")
+    seen = {os.path.join(dp, f) for dp, _, fns in ctx.fs.walk(str(tmp_path)) for f in fns}
+    assert not [p for p in seen if p.startswith(str(out))]
+    assert str(mixed / ".env") in seen             # diff -o into a used directory hides nothing
+    assert ctx.fs.in_scan_output(str(out / "diff.json")) and not ctx.fs.in_scan_output(str(mixed / "diff.json"))
+    assert str(out) in ctx.fs.skipped_outputs

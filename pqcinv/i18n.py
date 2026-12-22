@@ -210,6 +210,7 @@ EN = {
 
     # ------------------------------------------------------------------ scanners: notes and console
     "HINWEIS: %s": "NOTE: %s",
+    "   %s laeuft noch (%d min, Abbruch nach %d min)": "   %s is still running (%d min, stopped after %d min)",
     "Ausgabe nach %s": "Output to %s",
     "Abgebrochen in Modul %s": "Aborted in module %s",
     "Modul %s fehlgeschlagen: %s": "Module %s failed: %s",

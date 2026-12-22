@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 
 from . import classify
 from .i18n import DEFAULT_LANG, Translator
@@ -20,6 +21,8 @@ from .rootfs import RootFS, mark_output
 
 
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+HEARTBEAT = 60        # seconds between two "still running" lines of a slow external tool
 
 
 class Context:
@@ -74,11 +77,13 @@ class Context:
     def have(tool):
         return shutil.which(tool) is not None
 
-    def run(self, cmd, raw=None, timeout=120, inp=None, record=True, binary=False, env=None, result=None):
+    def run(self, cmd, raw=None, timeout=120, inp=None, record=True, binary=False, env=None, result=None,
+            progress=None):
         """Befehl ausfuehren, protokollieren, stdout (+stderr bei raw) liefern. Nie interaktiv.
 
         ``result``: optional dict, filled with ``rc`` (None: not run to the end), ``stderr`` and ``error``, for
-        callers that have to explain a missing result (0018)."""
+        callers that have to explain a missing result (0018). ``progress``: name of a slow tool; the terminal then
+        shows every minute that it is still running (0019)."""
         shell = isinstance(cmd, str)
         txt = cmd if shell else " ".join(shlex.quote(c) for c in cmd)
         if record:
@@ -91,6 +96,9 @@ class Context:
             e.update(env)
         res = result if result is not None else {}
         res.update(rc=None, stderr="", error="")
+        done = threading.Event()
+        if progress:
+            threading.Thread(target=self._heartbeat, args=(progress, timeout, done), daemon=True).start()
         try:
             p = subprocess.run(cmd, shell=shell, input=inp, capture_output=True, timeout=timeout,
                                env=e, text=not binary,
@@ -108,9 +116,19 @@ class Context:
                        error="timeout" if isinstance(ex, subprocess.TimeoutExpired) else str(ex))
             if record:
                 self.cmdlog.write("#   -> Fehler: %s\n" % ex)
+        finally:
+            done.set()
         if raw and not binary:
             self.save_raw(raw, "$ " + txt + "\n\n" + out)
         return out
+
+    def _heartbeat(self, tool, limit, done):
+        """Terminal only: commands.log stays free of timing."""
+        n = 0
+        while not done.wait(HEARTBEAT):
+            n += HEARTBEAT
+            print("[pqc-inventory] " + self.tr("   %s laeuft noch (%d min, Abbruch nach %d min)",
+                                                tool, n // 60, limit // 60), flush=True)
 
     def save_raw(self, name, text):
         path = os.path.join(self.raw, name)

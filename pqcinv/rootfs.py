@@ -31,6 +31,7 @@ MAX_TOOL_FILE = 256 * 1024 * 1024
 # (change 0017). Outputs written before the marker existed are recognised by cbom.cdx.json + summary.json.
 OUTPUT_MARKER = ".pqc-inventory-output"
 _LEGACY_OUTPUT = ("cbom.cdx.json", "summary.json")
+_DIFF_OUTPUT = {"diff.md", "diff.json"}
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
 
 
@@ -278,7 +279,7 @@ class RootFS:
         """os.walk(top, followlinks=False) yielding guest paths under the requested prefix."""
         if self.live:
             for dp, dns, fns in os.walk(top, followlinks=False):
-                if is_scan_output(fns):
+                if is_scan_output(fns, dns):
                     self.skipped_outputs.add(dp)
                     dns[:] = []
                     continue
@@ -306,7 +307,7 @@ class RootFS:
                 else:
                     f2.append(n)
             dns[:], fns[:] = d2, f2
-            if is_scan_output(fns):
+            if is_scan_output(fns, dns):
                 self.skipped_outputs.add(gdp)
                 dns[:] = []
                 continue
@@ -329,7 +330,8 @@ class RootFS:
                 hit = ""            # this scan's own output/temp directory: dropped, not reported
                 break
             if host and (os.path.isfile(os.path.join(host, OUTPUT_MARKER))
-                         or all(os.path.isfile(os.path.join(host, n)) for n in _LEGACY_OUTPUT)):
+                         or all(os.path.isfile(os.path.join(host, n)) for n in _LEGACY_OUTPUT)
+                         or _is_diff_output(host)):
                 hit = d
                 break
             parent = os.path.dirname(d)
@@ -411,10 +413,20 @@ class RootFS:
         return m
 
 
-def is_scan_output(names):
-    """A directory listing (file names) that belongs to a pqc-inventory output directory."""
+def is_scan_output(names, dirs=()):
+    """A directory listing (file and directory names) that belongs to a pqc-inventory output directory.
+
+    `diff -o` may write into any existing directory (0019): only one that holds nothing else counts as its output."""
     names = set(names)
-    return OUTPUT_MARKER in names or all(n in names for n in _LEGACY_OUTPUT)
+    return (OUTPUT_MARKER in names or all(n in names for n in _LEGACY_OUTPUT)
+            or (names == _DIFF_OUTPUT and not dirs))
+
+
+def _is_diff_output(host):
+    try:
+        return set(os.listdir(host)) == _DIFF_OUTPUT if os.path.isfile(os.path.join(host, "diff.json")) else False
+    except OSError:
+        return False
 
 
 def mark_output(directory):
