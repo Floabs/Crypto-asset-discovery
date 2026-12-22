@@ -17,6 +17,9 @@ WHY_LATTICE_LEVEL = ("gitterbasierte PQC unter hoechster Stufe - Reserve wegen G
                      "ML-KEM-1024/ML-DSA-87 bzw. Krypto-Agilitaet einplanen")
 WHY_LATTICE_LONGLIVED = ("langlebige Signatur nur gitterbasiert - fuer Vertrauensanker/Firmware hashbasierte "
                          "Alternative (SLH-DSA, LMS/XMSS) bzw. Hybrid mit anderer Basis pruefen")
+WHY_SECRET_GUESS = "moegliches Secret (generische Regel ausserhalb einer Konfigurationsdatei) - pruefen"
+WHY_SECRET_SBOM = "Treffer einer generischen Regel in SBOM/CBOM (Kennungen, Fingerprints)"
+WHY_EXPIRED_UNUSED = "abgelaufenes Zertifikat mit gebrochenem Verfahren, keinem Dienst zugeordnet - entfernen"
 WHY_PLAINTEXT_EXPOSED = "Dienst ohne Verschluesselung an erreichbarer Adresse (kein STARTTLS)"
 WHY_PLAINTEXT_LOCAL = "Dienst ohne Verschluesselung, nur lokal erreichbar (kein STARTTLS)"
 
@@ -64,12 +67,23 @@ def prioritize(ctx):
                 p, why = 4, gap_why or "eigene/eingebettete symmetrische Krypto/Hashes"
         elif k == "secret":
             ww = a.get("file", {}).get("world_readable")
-            p, why = (4, "Secret in Test-/Beispieldatei") if a.get("test_material") else (2, "Secret im Klartext, weltlesbar") if ww else (3, "Secret im Klartext")
+            if a.get("test_material"):
+                p, why = 4, "Secret in Test-/Beispieldatei"
+            elif a.get("confidence") == "sbom":
+                p, why = 4, WHY_SECRET_SBOM
+            elif a.get("confidence") == "guess":
+                p, why = 3, WHY_SECRET_GUESS
+            else:
+                p, why = (2, "Secret im Klartext, weltlesbar") if ww else (3, "Secret im Klartext")
         elif any("weltlesbar" in f for f in flags):
             p, why = 1, "privater Schluessel fuer alle Benutzer lesbar"
         elif k == "protocol" and a.get("unencrypted"):
             # live probe (0012): the service speaks its protocol but offers no STARTTLS
             p, why = (1, WHY_PLAINTEXT_EXPOSED) if a.get("exposed") else (4, WHY_PLAINTEXT_LOCAL)
+        elif st == "broken" and k == "certificate" and "abgelaufen" in flags and not a.get("exposed") \
+                and not path.startswith("tls://") and not [u for u in a.get("used_by") or [] if not u.startswith("Benutzer ")]:
+            # nobody accepts it any more and no program is known to use it: not "in use" (0018)
+            p, why = 3, WHY_EXPIRED_UNUSED
         elif st == "broken":
             exposed = a.get("exposed") or k in ("certificate", "private-key") and a.get("used_by")
             p, why = (1, "klassisch gebrochenes Verfahren in Verwendung") if exposed or k != "protocol" else \
@@ -338,7 +352,8 @@ def build_cbom(ctx):
                  "cryptoProperties": {"assetType": "related-crypto-material",
                                       "relatedCryptoMaterialProperties": {"type": "credential" if "Passwort" not in a["name"]
                                                                           else "password"}},
-                 "properties": _props(dict(base_props, **{"pqc:line": a.get("line"), "pqc:rule": a.get("rule"),
+                 "properties": _props(dict(base_props, **{"pqc:line": a.get("line"), "pqc:count": a.get("count"),
+                                                          "pqc:lines": _lines(a, 50), "pqc:rule": a.get("rule"),
                                                           "pqc:hint": a.get("hint"), "pqc:tool": a.get("tool")}))}
         else:   # config, keystore
             c = {"type": "cryptographic-asset", "bom-ref": a["ref"], "name": a["name"],
@@ -414,6 +429,12 @@ def _t(rows, header):
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(esc(c) for c in r) + " |" for r in rows]
     return "\n".join(out)
+
+
+def _lines(a, n):
+    """Line numbers of a secret finding, at most ``n``: '3, 9, 12 ...'."""
+    ln = a.get("lines") or [a.get("line")]
+    return ", ".join(str(x) for x in ln[:n] if x is not None) + (" ..." if len(ln) > n else "")
 
 
 def _short(p, n=70):
@@ -638,10 +659,11 @@ def build_report(ctx, cbom_name):
     sec = A("secret")
     L.append(t("\n## 9. Secrets (redigiert)\n"))
     if sec:
-        L.append(_t([(tx(a["rule"]), "`%s`" % a["path"], a.get("line"), tx(a.get("hint")),
+        L.append(_t([(tx(a["rule"]), "`%s`" % a["path"], a.get("count", 1), _lines(a, 5), tx(a.get("hint")),
                       (a.get("file") or {}).get("owner", "") + " " + (a.get("file") or {}).get("mode", ""))
-                     for a in sec[:300]], [t("Regel"), t("Datei"), t("Zeile"), t("Hinweis (gekuerzt)"),
-                                           t("Eigentuemer/Rechte")]))
+                     for a in sorted(sec, key=lambda a: (a.get("priority") or 9, a["path"], a["name"]))[:300]],
+                    [t("Regel"), t("Datei"), t("Treffer"), t("Zeile"), t("Hinweis (gekuerzt)"),
+                     t("Eigentuemer/Rechte")]))
     else:
         L.append(t("Keine Secrets gefunden."))
 
@@ -730,7 +752,7 @@ def pqc_trust_section(inv, s, t=None):
 def write_csv(ctx, path):
     t = translator(ctx)
     cols = ["priority", "status", "kind", "name", "path", "algorithms", "key_algorithm", "key_bits", "signature_algorithm",
-            "not_after", "package", "used_by", "flags", "priority_reason", "pq_basis"]
+            "not_after", "package", "used_by", "flags", "priority_reason", "pq_basis", "count"]
     with open(path, "w", newline="", encoding="utf-8", errors="replace") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(cols)
@@ -740,4 +762,4 @@ def write_csv(ctx, path):
                         t.text(a.get("key_algorithm", "")), a.get("key_bits", ""), a.get("signature_algorithm", ""),
                         a.get("not_after", ""), a.get("package", ""), t.join(a.get("used_by", []), ", "),
                         t.join(a.get("flags", [])), t.text(a.get("priority_reason", "")),
-                        ", ".join(a.get("pq_basis") or [])])
+                        ", ".join(a.get("pq_basis") or []), a.get("count", 1)])

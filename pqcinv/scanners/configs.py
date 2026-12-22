@@ -246,14 +246,14 @@ def scan_tls_configs(ctx):
                 r"ssl_(?:ecdh_curve|conf_command\s+Groups)\s+([^;]+);", r"ssl_certificate\s+([^;]+);")
     if ctx.live and ctx.have("nginx"):
         o = ctx.run(["nginx", "-T"], raw="configs/nginx-T.txt")
-        _webserver_blocks(ctx, "nginx", o, *nginx_rx)
+        _webserver_blocks(ctx, "nginx", strip_comments(o), *nginx_rx)
     elif not ctx.live:
         txt = _concat(fs, ["/etc/nginx/nginx.conf"] + fs.glob("/etc/nginx/conf.d/*.conf") +
                       fs.glob("/etc/nginx/sites-enabled/*") + fs.glob("/etc/nginx/http.d/*.conf") +
                       fs.glob("/etc/nginx/default.d/*.conf"))
         if txt:
             ctx.save_raw("configs/nginx-files.txt", txt)
-            _webserver_blocks(ctx, "nginx", txt, *nginx_rx)
+            _webserver_blocks(ctx, "nginx", strip_comments(txt), *nginx_rx)
     # Apache
     files = fs.glob("/etc/apache2/**/*.conf", recursive=True) + fs.glob("/etc/httpd/**/*.conf", recursive=True)
     if files:
@@ -267,7 +267,7 @@ def scan_tls_configs(ctx):
     txt = fs.read_text("/etc/haproxy/haproxy.cfg")
     if txt is not None:
         ctx.save_raw("configs/haproxy.cfg", txt)
-        _webserver_blocks(ctx, "HAProxy", txt, r"ssl-min-ver\s+(\S+)", r"ssl-default-bind-ciphers\s+(\S+)",
+        _webserver_blocks(ctx, "HAProxy", strip_comments(txt), r"ssl-min-ver\s+(\S+)", r"ssl-default-bind-ciphers\s+(\S+)",
                           r"(?:ssl-default-bind-curves|curves)\s+(\S+)", r"\bcrt\s+(\S+)")
 
 
@@ -359,6 +359,15 @@ def scan_postfix(ctx, root="/", live=None):
                kex=kex, suites=suites, extra=dict({k: x for k, x in v.items() if "tls" in k}, source=source))
     if a is not None:
         a["flags"] = a.get("flags", []) + flags
+
+
+COMMENT = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?:^|(?<=[\s;{}]))#[^\n]*""", re.M)
+
+
+def strip_comments(text):
+    """nginx/HAProxy: remove # comments. '#' starts one only at the beginning of a word and outside quotes; a comment
+    that mentions a directive ("# Read up on ssl_ciphers to ...") must not be read as configuration (0018)."""
+    return COMMENT.sub(lambda m: m.group(1) or "", text)
 
 
 def _webserver_blocks(ctx, name, text, rx_proto, rx_ciph, rx_groups, rx_cert):

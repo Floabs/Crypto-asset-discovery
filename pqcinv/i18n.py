@@ -24,6 +24,8 @@ AUTO_FALLBACK = "en"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
 ARG_IDS = frozenset([
+    "gitleaks lieferte kein Ergebnis fuer %s (%s)", "syft meldete einen Fehler, SBOM moeglicherweise unvollstaendig (%s)",
+    "syft lieferte keine SBOM (%s) - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst",
     "Image entpacken: %d %s nicht angelegt", "OpenPGP-%s", "requirepass: %s; ACL-Benutzer: %d; aclfile: %s", "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt", "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt", "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt", "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
 ])
 
@@ -160,6 +162,12 @@ EN = {
     "Secret in Test-/Beispieldatei": "secret in a test/sample file",
     "Secret im Klartext, weltlesbar": "plaintext secret, world-readable",
     "Secret im Klartext": "plaintext secret",
+    "moegliches Secret (generische Regel ausserhalb einer Konfigurationsdatei) - pruefen":
+        "possible secret (generic rule outside a configuration file) - check",
+    "Treffer einer generischen Regel in SBOM/CBOM (Kennungen, Fingerprints)":
+        "match of a generic rule in an SBOM/CBOM (identifiers, fingerprints)",
+    "abgelaufenes Zertifikat mit gebrochenem Verfahren, keinem Dienst zugeordnet - entfernen":
+        "expired certificate with a broken algorithm, not attributed to any service - remove",
     "privater Schluessel fuer alle Benutzer lesbar": "private key readable by all users",
     "klassisch gebrochenes Verfahren in Verwendung": "classically broken algorithm in use",
     "klassisch gebrochenes Verfahren aktiviert (nicht bevorzugt / Dienst nicht aktiv)":
@@ -226,7 +234,25 @@ EN = {
         "Processes use an already replaced (deleted) version of a crypto library - restart after updates: %s",
     "[runtime] Laufzeit: lauschende Dienste und Prozesse mit Krypto-Bibliotheken":
         "[runtime] Runtime: listening services and processes with crypto libraries",
-    "   %d moegliche Secrets": "   %d possible secret(s)",
+    "   %d moegliche Secrets in %d Dateien": "   %d possible secret(s) in %d file(s)",
+    "Secret-Suche: Paket- und Build-Caches mit fremdem Code ausgelassen (%d): %s":
+        "Secret search: package and build caches with third-party code left out (%d): %s",
+    "gitleaks lieferte kein Ergebnis fuer %s (%s)": "gitleaks returned no result for %s (%s)",
+    "CA-Buendel ausserhalb des Systemspeichers als Vertrauensanker eingestuft (%d; [abgelaufen/gesamt]): %s":
+        "CA bundles outside the system store rated as trust anchors (%d; [expired/total]): %s",
+    "Vertrauensanker (CA-Buendel)": "trust anchor (CA bundle)",
+    "Zeitlimit ueberschritten": "time limit exceeded",
+    "Zeitlimit ueberschritten: %s": "time limit exceeded: %s",
+    "nicht ausfuehrbar: %s": "could not be run: %s",
+    "vom System beendet (SIGKILL), vermutlich zu wenig Arbeitsspeicher":
+        "killed by the system (SIGKILL), probably out of memory",
+    "vom System beendet (SIGKILL), vermutlich zu wenig Arbeitsspeicher: %s":
+        "killed by the system (SIGKILL), probably out of memory: %s",
+    "durch Signal %d beendet": "terminated by signal %d",
+    "durch Signal %d beendet: %s": "terminated by signal %d: %s",
+    "Exit-Code %s": "exit code %s",
+    "Exit-Code %s: %s": "exit code %s: %s",
+    "Treffer": "Matches",
     "[secrets] Secrets (redigiert)": "[secrets] Secrets (redacted)",
     "gitleaks nicht installiert - eingebaute Regeln verwendet": "gitleaks not installed - using built-in rules",
     "   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto":
@@ -237,7 +263,10 @@ EN = {
     "[libs] Krypto-Bibliotheken und unterstuetzte Verfahren": "[libs] Crypto libraries and supported algorithms",
     "[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete":
         "[sbom] SBOM with syft (all package ecosystems) -> crypto packages",
-    "syft lieferte keine SBOM": "syft returned no SBOM",
+    "syft lieferte keine SBOM (%s) - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst":
+        "syft returned no SBOM (%s) - crypto packages from pip/npm/Maven/Go recorded by file system heuristics only",
+    "syft meldete einen Fehler, SBOM moeglicherweise unvollstaendig (%s)":
+        "syft reported an error, the SBOM may be incomplete (%s)",
     "syft nicht installiert - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst "
     "(install.sh installiert syft)":
         "syft not installed - crypto packages from pip/npm/Maven/Go recorded by file system heuristics only "

@@ -7,6 +7,7 @@ Ausgabeverzeichnis und in ein privates Temp-Verzeichnis (wird am Ende geloescht)
 import datetime
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -69,8 +70,11 @@ class Context:
     def have(tool):
         return shutil.which(tool) is not None
 
-    def run(self, cmd, raw=None, timeout=120, inp=None, record=True, binary=False, env=None):
-        """Befehl ausfuehren, protokollieren, stdout (+stderr bei raw) liefern. Nie interaktiv."""
+    def run(self, cmd, raw=None, timeout=120, inp=None, record=True, binary=False, env=None, result=None):
+        """Befehl ausfuehren, protokollieren, stdout (+stderr bei raw) liefern. Nie interaktiv.
+
+        ``result``: optional dict, filled with ``rc`` (None: not run to the end), ``stderr`` and ``error``, for
+        callers that have to explain a missing result (0018)."""
         shell = isinstance(cmd, str)
         txt = cmd if shell else " ".join(shlex.quote(c) for c in cmd)
         if record:
@@ -81,14 +85,23 @@ class Context:
         e = dict(os.environ, LC_ALL="C", LANG="C")
         if env:
             e.update(env)
+        res = result if result is not None else {}
+        res.update(rc=None, stderr="", error="")
         try:
             p = subprocess.run(cmd, shell=shell, input=inp, capture_output=True, timeout=timeout,
                                env=e, text=not binary,
                                stdin=None if inp is not None else subprocess.DEVNULL,
                                **({} if binary else {"errors": "replace"}))
             out = p.stdout if binary else p.stdout + ("\n" + p.stderr if (raw and p.stderr) else "")
+            res.update(rc=p.returncode, stderr=p.stderr if not binary else p.stderr.decode(errors="replace"))
+            if record and p.returncode:
+                self.cmdlog.write("#   -> Exit-Code %d\n" % p.returncode)
+                self.cmdlog.flush()
         except Exception as ex:  # fehlendes Werkzeug, Timeout ...
             out = b"" if binary else ""
+            err = getattr(ex, "stderr", None) or ""        # TimeoutExpired: what the tool said until then
+            res.update(stderr=err.decode(errors="replace") if isinstance(err, bytes) else err,
+                       error="timeout" if isinstance(ex, subprocess.TimeoutExpired) else str(ex))
             if record:
                 self.cmdlog.write("#   -> Fehler: %s\n" % ex)
         if raw and not binary:
@@ -124,6 +137,25 @@ class Context:
     def pkg_of(self, path):
         """Installed package that owns the file (dpkg, rpm, pacman or apk), "" if none."""
         return self.pkgdb.owner(path)
+
+
+def failure_reason(res):
+    """Why an external tool gave no result, from the ``result`` of Context.run (German source text, one line)."""
+    err = re.sub(r"\x1b\[[0-9;]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]", "", res.get("stderr") or "")    # colours, controls
+    lines = [ln.strip() for ln in err.splitlines() if ln.strip()]
+    said = [ln for ln in lines if re.search(r"(?i)\b(error|fatal|panic|failed)\b", ln)] or lines   # not "see --help"
+    last = said[-1][:300] if said else ""
+    rc = res.get("rc")
+    if res.get("error") == "timeout":
+        return "Zeitlimit ueberschritten: %s" % last if last else "Zeitlimit ueberschritten"
+    if res.get("error"):
+        return "nicht ausfuehrbar: %s" % res["error"][:300]
+    if rc in (-9, 137):
+        return "vom System beendet (SIGKILL), vermutlich zu wenig Arbeitsspeicher: %s" % last if last else \
+            "vom System beendet (SIGKILL), vermutlich zu wenig Arbeitsspeicher"
+    if rc is not None and rc < 0:
+        return "durch Signal %d beendet: %s" % (-rc, last) if last else "durch Signal %d beendet" % -rc
+    return "Exit-Code %s: %s" % (rc, last) if last else "Exit-Code %s" % rc
 
 
 def _glob(pattern):

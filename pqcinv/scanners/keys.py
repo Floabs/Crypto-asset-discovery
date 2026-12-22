@@ -12,7 +12,7 @@ import shutil
 
 from ..classify import classify, worst
 from ..core import file_meta
-from .software import iter_files, SKIP_DIRS
+from .software import DOWNLOAD_CACHE, iter_files, SKIP_DIRS
 
 DEFAULT_KEY_DIRS = ["/etc", "/home", "/root", "/opt", "/srv", "/var/lib", "/var/www", "/usr/local",
                     "/usr/share/ca-certificates", "/usr/lib/ssl", "/usr/share/keyrings", "/usr/lib/jvm",
@@ -58,7 +58,7 @@ PATH_HINTS = [
     ("/etc/postfix", "TLS-Material", "Postfix"), ("/etc/dovecot", "TLS-Material", "Dovecot"),
     ("/etc/kubernetes", "Kubernetes-PKI", "Kubernetes"), ("/etc/docker", "Docker-TLS", "Docker"),
     ("/var/lib/kubelet", "Kubernetes-PKI", "kubelet"), ("/etc/libvirt", "libvirt-TLS", "libvirt"),
-    ("/usr/lib/jvm/", "Java-Truststore", "JVM"), ("certifi", "Gebuendelter CA-Store", "Python requests"),
+    ("/usr/lib/jvm/", "Java-Truststore", "JVM"), ("/certifi/", "Gebuendelter CA-Store", "Python requests"),
     ("/usr/share/doc/", "Beispiel aus Doku", ""),
 ]
 
@@ -70,7 +70,7 @@ TEST_RE = re.compile(r"/(tests?|testdata|testing|test[-_]?certs?|test[-_]?data|d
 
 def is_test_material(path):
     """Mit Software ausgeliefertes Test-/Beispielmaterial (oeffentlich bekannt, nicht produktiv)."""
-    return bool(TEST_RE.search(path or ""))
+    return bool(TEST_RE.search(path or "") or DOWNLOAD_CACHE.match(path or ""))
 
 
 # Keyrings with which the package manager verifies repositories (all supported families)
@@ -84,10 +84,16 @@ def is_repo_keyring(path):
 
 
 # Trust-store locations of Debian, RHEL/Fedora, SUSE, Arch and Alpine
-CA_STORE_HINTS = ("/usr/share/ca-certificates/", "/etc/ssl/certs/", "certifi", "/usr/lib/jvm/", "/etc/pki/ca-trust",
+CA_STORE_HINTS = ("/usr/share/ca-certificates/", "/etc/ssl/certs/", "/certifi/", "/usr/lib/jvm/", "/etc/pki/ca-trust",
                   "/usr/share/pki/ca-trust-source", "/usr/share/pki/trust", "/etc/pki/tls/certs/ca-bundle",
                   "/etc/ca-certificates/", "/var/lib/ca-certificates/", "/etc/ssl/cert.pem", "ca-bundle",
                   "cacerts", "/etc/pki/java/")
+
+
+# A file with at least this many certificates, nearly all of them CAs, and no private key is a CA bundle wherever it
+# lies (applications ship their own copy of the Mozilla list). Server chains have two to five certificates (0018).
+BUNDLE_MIN = 10
+BUNDLE_CA_SHARE = 0.9
 
 
 def hint(path):
@@ -154,8 +160,12 @@ class KeyScanner:
     def __init__(self, ctx):
         self.ctx = ctx
         self.inv = ctx.inv
+        self.file_certs = []     # fingerprints of the file being read, in order
         self.refs = {}       # Pfad -> [(Konfigdatei, Dienst)] aus configs-Scanner
         self.now = datetime.datetime.now(datetime.timezone.utc)
+        self.certs = {}      # SHA-256 fingerprint -> asset
+        self.bundles = {}    # path of a detected CA bundle -> (certificates, expired)
+        self.by_bundle = set()   # fingerprints that are trust anchors only because of the bundle they were found in
 
     # ------------------------------------------------------------- Zuordnung
     def attribution(self, path):
@@ -187,6 +197,7 @@ class KeyScanner:
         if not m:
             return False
         fp = m.group(1).replace(":", "").lower()
+        self.file_certs.append(fp)
 
         def g(rx):
             mm = re.search(rx, out, re.M)
@@ -208,13 +219,40 @@ class KeyScanner:
             flags.append("gueltig ueber 2030 hinaus (CNSA-2.0-Frist)")
         if bits and "RSA" in keyname and bits < 2048:
             flags.append("RSA < 2048 Bit")
-        self.inv.add("certificate", _cn(subj) or subj or os.path.basename(path), key=("cert", fp),
+        asset = self.inv.add("certificate", _cn(subj) or subj or os.path.basename(path), key=("cert", fp),
                      fingerprint_sha256=fp, subject=subj, issuer=iss, not_before=nb, not_after=na,
                      serial=g(r"^serial=(.*)$"), signature_algorithm=sig, key_algorithm=keyname,
                      key_bits=bits, curve=curve, is_ca="CA:TRUE" in out, self_signed=(subj == iss),
                      spki=_spki_fp(out), format=fmt, ca_store=ca_store, status=status, flags=flags,
                      source=source, algorithms=algs, **base)
+        if asset is not None:
+            self.certs[fp] = asset
         return True
+
+    def classify_bundle(self, path, data):
+        """After all certificates of a file: mark the members of a CA bundle as trust anchors (0018)."""
+        fps = list(dict.fromkeys(self.file_certs))
+        assets = [self.certs[fp] for fp in fps if fp in self.certs]
+        # X.509 v1 roots have no CA flag, but they are self-signed
+        cas = [a for a in assets if a["is_ca"] or a["self_signed"]]
+        if len(assets) >= BUNDLE_MIN and len(cas) >= BUNDLE_CA_SHARE * len(assets) and b"PRIVATE KEY-----" not in data:
+            if any(x in path for x in CA_STORE_HINTS):
+                return
+            self.bundles[path] = (len(assets), sum("abgelaufen" in a["flags"] for a in assets))
+            for a in cas:
+                if a["path"] == path and not a["ca_store"]:
+                    a["ca_store"] = True
+                    a["purpose"] = a["purpose"] or "Vertrauensanker (CA-Buendel)"
+                    self.by_bundle.add(a["fingerprint_sha256"])
+            return
+        # the same certificate configured for a service in a file of its own is in use, not only a trust anchor
+        users = ["%s (%s)" % (svc, cfg) for cfg, svc in self.ctx.path_refs.get(path, [])]
+        for fp in fps:
+            if users and fp in self.by_bundle:
+                self.by_bundle.discard(fp)
+                a = self.certs[fp]
+                a["ca_store"] = False
+                a["used_by"] = sorted(set(a["used_by"]) | set(users))
 
     # ------------------------------------------------------- Schluessel (PEM/DER)
     def key(self, blob, path, kind, fmt="PEM", label=""):
@@ -424,10 +462,15 @@ class KeyScanner:
                 continue
             n += self.handle(path, data, low)
         ctx.log("   %d Krypto-Objekte in Dateien gefunden" % n)
+        if self.bundles:
+            ctx.note("CA-Buendel ausserhalb des Systemspeichers als Vertrauensanker eingestuft (%d; [abgelaufen/gesamt]): %s" % (
+                len(self.bundles), ", ".join("%s [%d/%d]" % (p, exp, cnt)
+                                             for p, (cnt, exp) in sorted(self.bundles.items()))))
 
     def handle(self, path, data, low):
         n = 0
         b = os.path.basename(low)
+        self.file_certs = []
         if b"-----BEGIN " in data:
             for m in PEM_RE.finditer(data):
                 label = m.group(1).decode()
@@ -446,6 +489,8 @@ class KeyScanner:
                     n += 1
                 elif label == "PGP PRIVATE KEY BLOCK":
                     n += self.key(blob, path, "private-key", label=label)
+            if self.file_certs:
+                self.classify_bundle(path, data)
             return n
         if b in ("authorized_keys", "authorized_keys2", "known_hosts") or \
                 (low.endswith(".pub") and SSH_PUB_RE.search(data[:2000])):

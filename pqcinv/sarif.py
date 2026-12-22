@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .classify import classify
-from .output import (PRIO_DE, WHY_LATTICE_LEVEL, WHY_LATTICE_LONGLIVED, WHY_PLAINTEXT_EXPOSED, WHY_PLAINTEXT_LOCAL,
+from .output import (PRIO_DE, WHY_EXPIRED_UNUSED, WHY_SECRET_GUESS, WHY_SECRET_SBOM, WHY_LATTICE_LEVEL, WHY_LATTICE_LONGLIVED, WHY_PLAINTEXT_EXPOSED, WHY_PLAINTEXT_LOCAL,
                      asset_name, translator)
 
 SCHEMA_URI = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
@@ -44,6 +44,8 @@ SARIF_RULES = [
     ("pqc/vulnerable-service-key", 2, "quantum-unsicherer Schluessel eines Dienstes"),
     ("pqc/embedded-legacy-crypto", 3, "eigene/eingebettete Implementierung veralteter Verfahren (MD5/SHA-1/DES ...)"),
     ("pqc/plaintext-secret", 3, "Secret im Klartext"),
+    ("pqc/possible-secret", 3, WHY_SECRET_GUESS),
+    ("pqc/expired-broken-certificate", 3, WHY_EXPIRED_UNUSED),
     ("pqc/classical-authentication", 3, "Schluesselaustausch PQ-Hybrid, Authentisierung noch klassisch (RSA/ECC)"),
     ("pqc/vulnerable-certificate", 3, "quantum-unsicheres Zertifikat (bei Erneuerung migrieren)"),
     ("pqc/vulnerable-user-key", 3, "quantum-unsicherer Benutzer-/sonstiger Schluessel"),
@@ -54,6 +56,7 @@ SARIF_RULES = [
     ("pqc/ca-store-trust-anchor", 4, "Vertrauensanker im CA-Store - Migration durch CA/Distribution"),
     ("pqc/embedded-symmetric-crypto", 4, "eigene/eingebettete symmetrische Krypto/Hashes"),
     ("pqc/secret-in-test-file", 4, "Secret in Test-/Beispieldatei"),
+    ("pqc/secret-pattern-in-sbom", 4, WHY_SECRET_SBOM),
     ("pqc/cnsa2-gap", 4, "nicht CNSA-2.0-konform (AES-256/SHA-384 verlangt)"),
     ("pqc/legacy-or-cnsa2-gap", 4, "veraltet bzw. nicht CNSA-2.0-konform"),
     ("pqc/legacy-algorithm", 4, "veraltetes Verfahren"),
@@ -92,6 +95,8 @@ RULE_CWES = {
     "pqc/vulnerable-service-key": ("327",),
     "pqc/embedded-legacy-crypto": ("327",),
     "pqc/plaintext-secret": ("312",),
+    "pqc/possible-secret": ("312",),
+    "pqc/expired-broken-certificate": ("327",),
     "pqc/classical-authentication": ("327",),
     "pqc/vulnerable-certificate": ("327",),
     "pqc/vulnerable-user-key": ("327",),
@@ -101,6 +106,7 @@ RULE_CWES = {
     "pqc/trust-anchor-classical": ("327",),
     "pqc/ca-store-trust-anchor": ("327",),
     "pqc/secret-in-test-file": ("312",),
+    "pqc/secret-pattern-in-sbom": ("312",),
     "pqc/cnsa2-gap": ("326",),
     "pqc/legacy-or-cnsa2-gap": ("327", "326"),
     "pqc/legacy-algorithm": ("327",),
@@ -130,7 +136,7 @@ def uri_of(path):
 
 def fingerprint(a):
     """Stable id of a finding: its deduplication key from Inventory.add (kind, name, path or, where the scanner
-    sets one, a finer key such as the certificate, SSH or PGP fingerprint, SPKI or secret line), never priority or
+    sets one, a finer key such as the certificate, SSH or PGP fingerprint, SPKI or secret rule), never priority or
     wording."""
     ident = repr(a["_key"]) if a.get("_key") is not None else repr((a["kind"], a["name"], a.get("path")))
     return hashlib.sha256(ident.encode("utf-8", "backslashreplace")).hexdigest()

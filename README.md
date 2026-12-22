@@ -82,7 +82,7 @@ In GitHub Actions läuft jede Distribution als eigener paralleler Job.
 | DNSSEC | BIND (`dnssec-policy`, öffentliche `K*.key`-Dateien – `.private` wird nie gelesen, Validierung/Vertrauensanker), Knot DNS, Unbound (Root-Vertrauensanker), systemd-resolved | Dateien |
 | Kubernetes | kube-apiserver, etcd, kubelet, k3s/RKE2: TLS-Mindestversion und Cipher-Suites, Go-Standard-Schlüsselaustausch aus der Kubernetes-Version (≥ 1.33: X25519MLKEM768), `GODEBUG`-Abschaltung, etcd-Secret-Verschlüsselung (Provider und Schlüssellänge, nie der Schlüssel) | Static-Pod-Manifeste, `config.yaml`, `EncryptionConfiguration`, optional `kubelet --version` |
 | Laufzeit | lauschende Dienste → **echter TLS-/SSH-Handshake gegen 127.0.0.1** (ausgehandelte Gruppe, Suite, Zertifikat, PQ-Hybrid-Test), bei Mail-, Verzeichnis- und Datenbankdiensten **per STARTTLS** (SMTP, IMAP, POP3, LDAP, PostgreSQL, MySQL/MariaDB; Dienste ohne STARTTLS und Klartext-Anmeldung vor TLS werden gemeldet); Prozesse mit geladenen Krypto-Bibliotheken, inkl. Prozesse mit **veralteter (gelöschter) Bibliotheksversion** | `ss -tlnp`, `openssl s_client` (Fallback: Python `ssl`), `ssh -vv`, `/proc/*/maps` |
-| Secrets | API-Tokens, Passwörter in Konfigurationen, Zugangsdaten in URLs, WireGuard-Private-Keys | **gitleaks** (falls installiert), sonst eingebaute Regeln; Ausgabe immer **redigiert** |
+| Secrets | API-Tokens, Passwörter in Konfigurationen, Zugangsdaten in URLs, WireGuard-Private-Keys | **gitleaks** (falls installiert), sonst eingebaute Regeln; Ausgabe immer **redigiert**; ein Fund je Datei und Regel mit Trefferzahl und Zeilen; Paket- und Build-Caches (Go-Modul-Cache, Cargo, Maven, node_modules …) werden ausgelassen und im Report genannt |
 
 Private Schlüssel und Secrets werden **nie** ausgegeben: erfasst werden Typ, Größe, Fingerprint des öffentlichen
 Teils, Pfad, Rechte, Eigentümer, Paket und nutzendes Programm.
@@ -115,10 +115,10 @@ Signaturen werden für Vertrauensanker und Firmware hervorgehoben. Einordnung un
 
 | Priorität | Kriterien |
 |---|---|
-| P1 kritisch | gebrochenes Verfahren in aktiver Nutzung; privater Schlüssel weltlesbar; Schlüsselaustausch ohne PQC an erreichbarem Dienst (*Harvest now, decrypt later*) |
-| P2 hoch | Schlüsselaustausch ohne PQC in Konfiguration; quantum-unsichere Dienst-Schlüssel; Zertifikate mit Gültigkeit über 2030; Binaries mit eingebetteter Public-Key-Krypto; Klartext-Secrets |
-| P3 mittel | PQ-Hybrid-KEX, aber klassische Authentisierung; Benutzer-Schlüssel; Zertifikate < 2030 |
-| P4 niedrig | Vertrauensanker/Keyrings (Migration durch CA/Distribution), Test-/Beispielmaterial aus Paketen, nur CNSA-2.0-Lücken (AES-128, SHA-256), reine Gitter-PQC unter höchster Stufe (ML-KEM-512/768, ML-DSA-44/65), langlebige nur gitterbasiert signierte Zertifikate |
+| P1 kritisch | gebrochenes Verfahren in Nutzung (nicht: abgelaufene Zertifikate ohne zugeordneten Dienst, diese P3); privater Schlüssel weltlesbar; Schlüsselaustausch ohne PQC an erreichbarem Dienst (*Harvest now, decrypt later*) |
+| P2 hoch | Schlüsselaustausch ohne PQC in Konfiguration; quantum-unsichere Dienst-Schlüssel; Zertifikate mit Gültigkeit über 2030; Binaries mit eingebetteter Public-Key-Krypto; weltlesbare Klartext-Secrets |
+| P3 mittel | PQ-Hybrid-KEX, aber klassische Authentisierung; Benutzer-Schlüssel; Zertifikate < 2030; mögliche Secrets (Treffer der generischen gitleaks-Regel außerhalb von Konfigurationsdateien) |
+| P4 niedrig | Vertrauensanker/Keyrings und mit Anwendungen gelieferte CA-Bündel (Migration durch CA/Distribution), generische Secret-Treffer in SBOM/CBOM-Dateien, Test-/Beispielmaterial aus Paketen, nur CNSA-2.0-Lücken (AES-128, SHA-256), reine Gitter-PQC unter höchster Stufe (ML-KEM-512/768, ML-DSA-44/65), langlebige nur gitterbasiert signierte Zertifikate |
 
 ## Ausgabe
 

@@ -8,6 +8,7 @@ Exit-Codes wie diff(1): 0 = keine Regression, 1 = mindestens eine Regression, 2 
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -29,7 +30,7 @@ REGRESSION_NEW_PRIORITIES = (1, 2)
 # Attribute einer Fundstelle, deren Aenderung "geaendert" bedeutet (design.md, Entscheidung 9).
 COMPARED_PROPS = ("pqc:status", "pqc:priority", "pqc:key_algorithm", "pqc:key", "pqc:signature_algorithm",
                   "pqc:kex_status", "pqc:kex", "pqc:authentication", "pqc:ciphers", "pqc:macs", "pqc:pq_basis",
-                  "pqc:flags", "pqc:used_by", "pqc:exposed", "pqc:encrypted", "pqc:protection")
+                  "pqc:flags", "pqc:used_by", "pqc:exposed", "pqc:encrypted", "pqc:protection", "pqc:count")
 CHANGE_ORDER = ("regressed", "improved", "changed", "added", "removed")
 
 
@@ -223,6 +224,25 @@ def _tools_version(meta):
     return None
 
 
+def _secret_ref(name, loc):
+    """bom-ref of a secret finding since 0.2.0 (one per file and rule, key of Inventory.add in scanners/secrets.py)."""
+    return "secret:" + hashlib.sha1(repr(("secret", loc, name)).encode()).hexdigest()[:12]
+
+
+def _add_old_secret(findings, f):
+    """Scans before 0.2.0 list every matching line of a secret (0018): fold them into one finding per file and rule,
+    so that they compare with newer scans. The worst line decides; the priority counts stay those of the old scan."""
+    g = findings.get(f["ref"])
+    if g is None:
+        findings[f["ref"]] = dict(f, attrs=dict(f["attrs"], **{"pqc:count": "1"}), priorities=[f["priority"]])
+        return
+    n, prios = int(g["attrs"]["pqc:count"]) + 1, g["priorities"] + [f["priority"]]
+    if severity(f) > severity(g):
+        g.update(f)
+    g["attrs"] = dict(g["attrs"], **{"pqc:count": str(n)})
+    g["priorities"] = prios
+
+
 def extract(path, bom):
     """Fundstellen, Verfahren, Bibliotheken und Metadaten einer CBOM in vergleichbarer Form."""
     meta = bom.get("metadata") or {}
@@ -267,10 +287,14 @@ def extract(path, bom):
                     attrs[k] = str(v)
             if deps.get(key):
                 attrs["algorithms"] = ", ".join(sorted(deps[key]))
-            findings.setdefault(key, {"ref": key, "kind": kind, "name": c.get("name") or key, "location": loc,
-                                      "status": props.get("pqc:status") or "unknown",
-                                      "priority": parse_priority(props.get("pqc:priority")),
-                                      "reason": props.get("pqc:priority_reason") or "", "attrs": attrs})
+            f = {"ref": key, "kind": kind, "name": c.get("name") or key, "location": loc,
+                 "status": props.get("pqc:status") or "unknown", "priority": parse_priority(props.get("pqc:priority")),
+                 "reason": props.get("pqc:priority_reason") or "", "attrs": attrs}
+            if kind == "secret" and loc.startswith("/") and "pqc:count" not in props:     # fleet CBOMs: "host:/path"
+                f["ref"] = _secret_ref(f["name"], loc)
+                _add_old_secret(findings, f)
+            else:
+                findings.setdefault(key, f)
     return info, findings, algorithms, libraries
 
 
@@ -421,9 +445,10 @@ def _when(ts):
 def _prio_counts(findings):
     out = {k: 0 for k in ("P1", "P2", "P3", "P4", "OK")}
     for f in findings.values():
-        lab = prio_label(f["priority"])
-        if lab:
-            out[lab] += 1
+        for p in f.get("priorities", [f["priority"]]):
+            lab = prio_label(p)
+            if lab:
+                out[lab] += 1
     return out
 
 

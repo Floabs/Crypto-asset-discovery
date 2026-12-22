@@ -35,10 +35,8 @@ def test_auto_adds_builtin_findings_to_gitleaks(ctx, tmp_path, monkeypatch):
     env = root / "app" / ".env"
     env.write_text("AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPL3\nDB_PASSWORD=Sup3rS3cretPw!\n")
 
-    def fake_gitleaks(c, roots):        # gitleaks reports only the AWS key on line 1
-        c.inv.add("secret", "aws-access-token", key=("secret", str(env), 1, "aws"), path=str(env), line=1,
-                  rule="AWS", hint="REDACTED", tool="gitleaks", status="unknown")
-        return 1
+    def fake_gitleaks(c, roots, out):   # gitleaks reports only the AWS key on line 1
+        return out.add("aws-access-token", str(env), 1, rule="AWS", hint="REDACTED", tool="gitleaks")
     monkeypatch.setattr(sec, "scan_gitleaks", fake_gitleaks)
     monkeypatch.setattr(ctx, "have", lambda t: t == "gitleaks")
     sec.scan_secrets(ctx, [str(root)], tool="auto")
