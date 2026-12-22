@@ -6,6 +6,7 @@ import stat
 import struct
 
 from ..classify import classify
+from ..core import failure_reason
 
 # soname-Regex -> (Bibliotheksfamilie, Beschreibung)
 CRYPTO_LIBS = [
@@ -151,6 +152,14 @@ def lib_family(soname):
         if rx.search(soname):
             return n
     return None
+
+
+# Downloaded third-party code: module and package caches of language toolchains. Test keys and token-like strings in
+# there belong to the package, never to this host (0018). Group 1 is the cache directory. "pkg/mod" is only the Go
+# module cache with its "module@version" or "cache" entries; a project may have a directory of that name.
+DOWNLOAD_CACHE = re.compile(r"^(.*?/(?:pkg/mod(?=/(?:cache/|[^@]*@v\d))|\.cargo/(?:registry|git)|\.rustup/toolchains|"
+                            r"\.npm/_cacache|\.m2/repository|\.gradle/caches|\.pnpm-store|\.local/share/pnpm/store|"
+                            r"\.yarn/(?:cache|berry/cache)|\.nuget/packages))/", re.S)
 
 
 def iter_files(roots, skip=SKIP_DIRS, fs=None):
@@ -451,16 +460,30 @@ def scan_syft(ctx):
         own = [ctx.fs.guest(ctx.out)[1:] if _inside(ctx.out, ctx.fs.root) else None]
     excl = [pre + d + "/**" for d in ("proc", "sys", "dev", "run", "tmp")]
     excl += [(o if ctx.live else "./" + o) + "/**" for o in own if o]
-    args = ["syft", "scan", target, "-q", "-o", "cyclonedx-json=" + path] + base
+    # no -q: warnings and the reason of a failure go to stderr, kept in raw/ (0018)
+    args = ["syft", "scan", target, "-o", "cyclonedx-json=" + path] + base
     for e in excl:
         args += ["--exclude", e]
-    ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"})
+    if os.path.exists(path):
+        os.unlink(path)               # reused output directory: never read an earlier run's SBOM as this one
+    res = {}
+    ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"}, result=res)
+    if res.get("stderr"):
+        ctx.save_raw("sbom/syft-stderr.txt", res["stderr"])
     import json
     try:
         bom = json.load(open(path))
     except (OSError, ValueError):
-        ctx.note("syft lieferte keine SBOM")
+        try:
+            if os.path.getsize(path) == 0:
+                os.unlink(path)       # syft creates the file first: an empty SBOM would look like a result
+        except OSError:
+            pass
+        ctx.note("syft lieferte keine SBOM (%s) - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik "
+                 "erfasst" % failure_reason(res))
         return
+    if res.get("rc"):
+        ctx.note("syft meldete einen Fehler, SBOM moeglicherweise unvollstaendig (%s)" % failure_reason(res))
     n = 0
     for c in bom.get("components", []):
         name = c.get("name", "")
