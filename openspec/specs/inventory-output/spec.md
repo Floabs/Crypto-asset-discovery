@@ -28,7 +28,7 @@ The tool SHALL write findings.csv (semicolon-separated, sorted by priority) and 
 - THEN findings.csv has one row per finding
 
 ### Requirement: Audit trail
-The tool SHALL record every executed command in commands.log and raw tool outputs under raw/.
+The tool SHALL record every executed command in commands.log, with the exit code when it is not zero, and raw tool outputs under raw/.
 
 #### Scenario: Commands
 - WHEN the tool runs openssl list
@@ -248,7 +248,7 @@ Every SARIF result SHALL reference a rule whose id is stable, language-neutral a
 - THEN it has a rule for that reason
 
 ### Requirement: SARIF locations and fingerprints
-A SARIF result for a finding with a file SHALL locate it by a uri relative to the base id `HOSTROOT`, which stands for `file:///`; a secret SHALL also carry its line. Every result SHALL carry a partial fingerprint that depends only on the finding's identity (the key the inventory deduplicates on: kind, path and name, or a finer key such as a certificate fingerprint, an SPKI or a secret's line), never on priority, status or language.
+A SARIF result for a finding with a file SHALL locate it by a uri relative to the base id `HOSTROOT`, which stands for `file:///`; a secret SHALL also carry its first line. Every result SHALL carry a partial fingerprint that depends only on the finding's identity (the key the inventory deduplicates on: kind, path and name, or a finer key such as a certificate fingerprint, an SPKI or a secret's rule), never on priority, status or language.
 
 #### Scenario: Location
 - GIVEN a finding for /srv/weak.key
@@ -256,7 +256,7 @@ A SARIF result for a finding with a file SHALL locate it by a uri relative to th
 - THEN its artifact uri is `srv/weak.key` with uriBaseId `HOSTROOT`
 
 #### Scenario: Two secrets in one file
-- GIVEN two secrets of the same rule in lines 3 and 9 of /srv/.env
+- GIVEN secrets of two different rules in /srv/.env
 - WHEN findings.sarif is written
 - THEN the two results have different partial fingerprints
 
@@ -505,3 +505,27 @@ The examples of a priority table row SHALL be distinct places; the count SHALL r
 - GIVEN one PEM bundle with four certificates of the same priority reason
 - WHEN report.md is written
 - THEN the row counts 4 findings and names the bundle path once
+
+### Requirement: Comparison with older secret findings
+`diff` SHALL fold the per-line secret findings of scans written before version 0.2.0 into one finding per file and rule with the worst priority, and SHALL keep the counts per priority of the original scan. Entries of fleet CBOMs SHALL NOT be folded.
+
+#### Scenario: Old scan against new scan
+- GIVEN an old scan with three secret findings of one rule in one file and a new scan with one finding with count 3 for it
+- WHEN the scans are compared
+- THEN the finding is unchanged and no regression is reported
+
+### Requirement: Further secrets are regressions
+A P1 or P2 secret finding whose number of matches grew between two scans SHALL be classified as regressed.
+
+#### Scenario: Second password in a known file
+- GIVEN two scans of /opt/app/.env with one and with two password assignments, both P2
+- WHEN the scans are compared
+- THEN the finding is a regression and the exit code is 1
+
+### Requirement: Host values cannot control the console
+Control characters in progress messages and notes SHALL be replaced before they are printed or logged.
+
+#### Scenario: Escape sequence in a directory name
+- GIVEN a directory whose name contains an escape sequence and a line break
+- WHEN a note names it
+- THEN the console and commands.log show one line without control characters

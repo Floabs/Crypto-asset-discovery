@@ -1,4 +1,4 @@
-from pqcinv.scanners.secrets import redact, scan_builtin
+from pqcinv.scanners.secrets import redact, scan_secrets
 
 
 def test_redact_never_reveals_more_than_four_chars():
@@ -16,13 +16,13 @@ def test_builtin_rules(ctx, tmp_path):
     (root / "app" / "tool.py").write_text('password = "hunter2hunter2"\n')
     (root / "app" / "tests").mkdir()
     (root / "app" / "tests" / "app.conf").write_text("password=realLookingButTest1\n")
-    n = scan_builtin(ctx, [str(root)])
+    scan_secrets(ctx, [str(root)], tool="builtin")
     found = {(a["rule"], a["path"].rsplit("/", 1)[-1]) for a in ctx.inv.assets if a["kind"] == "secret"}
     assert ("AWS Access Key", ".env") in found
     assert ("Passwort-Zuweisung", ".env") in found
     assert not any(p == "tool.py" for _, p in found), "generic rules must not fire in source files"
     assert not any(p == "app.conf" for _, p in found), "generic rules must not fire in test trees"
-    assert n == 2   # placeholder 'changeme' ignored
+    assert len(found) == 2   # placeholder 'changeme' ignored
     for a in ctx.inv.assets:
         assert "Sup3rS3cretPw" not in str(a) and "IOSFODNN7" not in str(a)
 

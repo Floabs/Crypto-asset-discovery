@@ -13,8 +13,9 @@
    SARIF files and reports of secret scanners are not on the list, because they can quote real secrets.
 4. **CA bundle by content.** Paths cannot be listed for every application. Ten certificates separate a bundle from a
    server chain (two to five). X.509 v1 roots have no CA flag, so self-signed counts as CA. A private key in the file
-   or a certificate that is no CA is never covered. If a configuration file references the same certificate in a file
-   of its own, it is in use and leaves the trust-anchor class, whichever file is read first.
+   or a certificate that is no CA is never covered. Evidence of use (configuration references in another file, live
+   handshakes) is collected over all places of a certificate and decided in `prioritize()`, after every module ran, so
+   neither the read order nor the module order matters.
 5. **Expired and unused is P3, not P4.** It is harmless but should be removed. Live certificates and certificates
    attributed to a service stay P1.
 6. **Comments.** `#` starts a comment in nginx and HAProxy only at the beginning of a word and outside quotes; the
@@ -24,6 +25,14 @@
 8. **`diff` reads old scans.** Without folding, every aggregated secret would appear as new P2 (a regression) next to
    thousands of removed ones. Folding uses the new bom-ref; the counts per priority stay those of the old scan's own
    summary. Fleet CBOMs (`host:/path`) are not folded: their entries belong to different hosts.
+
+9. **A growing count is a regression.** Aggregation would otherwise hide a new password in a file that already has one.
+
+## Review gates
+
+Two independent reviews (correctness and spec; security and end-to-end): 17 findings, all fixed with regression tests.
+The worst: the `diff` command rejected older scans (the unit test had bypassed the command), and certificates in use
+(live, DER, symlink) could be rated as expired-unused or as trust anchors.
 
 Fallbacks: no new external tool. Without gitleaks the built-in rules run as before; without syft the file system
 heuristic runs as before.

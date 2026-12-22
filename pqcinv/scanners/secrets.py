@@ -42,10 +42,14 @@ def redact(s):
     return (s[:4] + "..." + "(%d Zeichen)" % len(s)) if len(s) > 8 else "***"
 
 
-BUILD_CACHE = re.compile(r"^(.*?/(?:node_modules|site-packages|\.cache|\.git/objects|__pycache__))/")
+BUILD_CACHE = re.compile(r"^(.*?/(?:node_modules|site-packages|\.cache|\.git/objects|__pycache__))/", re.S)
 # rules that guess from a name next to a random-looking value, instead of recognising a token format
-GUESSING_RULES = GENERIC_RULES + ("generic-api-key",)
-SBOM_HEAD = re.compile(rb'"(?:bomFormat"\s*:\s*"CycloneDX"|spdxVersion"\s*:\s*"SPDX-)')
+GUESSING_RULES = ("Passwort-Zuweisung", "generic-api-key")
+SBOM_MARK = re.compile(rb'"bomFormat"\s*:\s*"CycloneDX"|"spdxVersion"\s*:\s*"SPDX-|^SPDXVersion:\s*SPDX-', re.M)
+# files in which "key = random value" usually is a key, beyond CONFIG_LIKE (which limits the built-in generic rules)
+SETTINGS_LIKE = re.compile(r"(^/etc/.*|\.tfvars|\.envrc|\.sh|\.service|/\.(?:bash|zsh)(?:rc|env|_profile)|/\.profile|"
+                           r"/\.(?:git|ssh|kube)/config|"
+                           r"/[\w.-]*(?:config|settings|secrets?|credentials?)[\w.-]*\.(?:php|py|rb|js|ts))$", re.I)
 
 
 def cache_dir(path):
@@ -60,9 +64,8 @@ class SecretFindings:
 
     def __init__(self, ctx):
         self.ctx = ctx
-        self.by_file = {}        # (path, rule id) -> asset
-        self.lines = set()       # (path, line) of every match
-        self.seen = set()        # (path, line, rule id)
+        self.hits = {}           # (path, rule id) -> {"lines": {line: hint}, "rule", "tool"}
+        self.lines = {}          # (path, line) -> rule ids
         self.caches = {}         # cache directory -> files or matches left out
         self.sbom = {}           # path -> bool
 
@@ -82,47 +85,58 @@ class SecretFindings:
             if path.lower().endswith((".json", ".cdx", ".spdx")):
                 try:
                     with self.ctx.fs.open(path, "rb") as f:
-                        head = f.read(4096)
+                        head = f.read(65536)
+                        f.seek(max(65536, os.fstat(f.fileno()).st_size - 65536))   # keys can be in any order
+                        head += b"\n" + f.read()
                 except OSError:
                     pass
-            self.sbom[path] = bool(SBOM_HEAD.search(head))
+            self.sbom[path] = bool(SBOM_MARK.search(head))
         return self.sbom[path]
 
     def add(self, rule_id, path, line, *, rule, hint, tool):
         """Record a match; returns 1 if it is new, 0 for a repeated (path, line, rule)."""
-        if (path, line, rule_id) in self.seen:
+        h = self.hits.setdefault((path, rule_id), {"lines": {}, "rule": rule, "tool": tool})
+        if line in h["lines"]:
             return 0
-        self.seen.add((path, line, rule_id))
-        self.lines.add((path, line))
-        a = self.by_file.get((path, rule_id))
-        if a is not None:
-            a["count"] += 1
-            a["lines"].append(line)
-            return 1
-        confidence = ""
-        if rule_id in GUESSING_RULES:
-            if self._is_sbom(path):
-                confidence = "sbom"
-            elif not (path.startswith("/etc/") or CONFIG_LIKE.search(path)):
-                confidence = "guess"
-        self.by_file[(path, rule_id)] = self.ctx.inv.add(
-            "secret", rule_id, key=("secret", path, rule_id), path=path, line=line, lines=[line], count=1, rule=rule,
-            test_material=bool(CODE_OR_TEST.search(path)), confidence=confidence, hint=hint, tool=tool,
-            file=file_meta(path, self.ctx.fs), package=self.ctx.pkg_of(path), status="unknown")
+        h["lines"][line] = hint
+        self.lines.setdefault((path, line), []).append(rule_id)
         return 1
 
+    def only_guessed(self, path, line):
+        return all(r in GUESSING_RULES for r in self.lines.get((path, line), ()))
+
+    def drop_line(self, path, line):
+        """Remove the matches of a line, returns their number."""
+        rules = self.lines.pop((path, line), [])
+        for r in rules:
+            h = self.hits[(path, r)]
+            del h["lines"][line]
+            if not h["lines"]:
+                del self.hits[(path, r)]
+        return len(rules)
+
     def finish(self):
-        for a in self.by_file.values():
-            a["lines"].sort(key=lambda n: n or 0)
-            a["line"] = a["lines"][0]
+        """Write the findings into the inventory, once per scan."""
+        for (path, rid), h in self.hits.items():
+            confidence = ""
+            if rid in GUESSING_RULES:
+                if self._is_sbom(path):
+                    confidence = "sbom"
+                elif not (SETTINGS_LIKE.search(path) or CONFIG_LIKE.search(path)):
+                    confidence = "guess"
+            lines = sorted(h["lines"], key=lambda n: n or 0)
+            self.ctx.inv.add(
+                "secret", rid, key=("secret", path, rid), path=path, line=lines[0], lines=lines, count=len(lines),
+                rule=h["rule"], hint=h["lines"][lines[0]], tool=h["tool"], confidence=confidence,
+                test_material=bool(CODE_OR_TEST.search(path)), file=file_meta(path, self.ctx.fs),
+                package=self.ctx.pkg_of(path), status="unknown")
         if self.caches:
             dirs = sorted(self.caches)
             self.ctx.note("Secret-Suche: Paket- und Build-Caches mit fremdem Code ausgelassen (%d): %s" % (
                 len(dirs), ", ".join(dirs[:10] + ["..."] * (len(dirs) > 10))))
 
 
-def scan_gitleaks(ctx, roots, out=None):
-    out = out or SecretFindings(ctx)
+def scan_gitleaks(ctx, roots, out):
     found = 0
     fs = ctx.fs
     for root in roots:
@@ -147,6 +161,9 @@ def scan_gitleaks(ctx, roots, out=None):
                 os.unlink(rep)      # never read as the result of the next directory
             continue
         os.unlink(rep)
+        if res.get("rc"):       # --exit-code 0: not zero means errors, not findings
+            ctx.note("gitleaks meldete einen Fehler, Ergebnis fuer %s moeglicherweise unvollstaendig (%s)" % (
+                root, failure_reason(res)))
         for d in data or []:
             path = d.get("File", "")
             if not fs.live:
@@ -166,9 +183,9 @@ def scan_gitleaks(ctx, roots, out=None):
     return found
 
 
-def scan_builtin(ctx, roots, out=None):
-    """Built-in rules; lines already in ``out`` (reported by gitleaks) are left out."""
-    out = out or SecretFindings(ctx)
+def scan_builtin(ctx, roots, out):
+    """Built-in rules; lines already in ``out`` (reported by gitleaks) are left out, unless gitleaks only guessed and a
+    built-in rule recognises the token format."""
     skip_lines = frozenset(out.lines)
     found = 0
     ctx.cmdlog.write("$ python: eingebaute Secret-Regeln (%s) ueber %s\n" % (", ".join(n for n, _ in RULES), " ".join(roots)))
@@ -192,11 +209,13 @@ def scan_builtin(ctx, roots, out=None):
                 if name in GENERIC_RULES and not generic_ok:
                     continue
                 m = rx.search(line)
-                if not m or (path, lineno) in skip_lines:
+                if not m or (path, lineno) in skip_lines and (name in GENERIC_RULES or not out.only_guessed(path, lineno)):
                     continue
                 val = m.group(1)
                 if name == "Passwort-Zuweisung" and (PLACEHOLDER.match(val) or val.startswith(("/", "$"))):
                     continue
+                if (path, lineno) in skip_lines:        # a recognised format says more than gitleaks' guess
+                    found -= out.drop_line(path, lineno)
                 found += out.add(name, path, lineno, rule=name, hint=redact(val), tool="pqc-inventory")
                 break
     return found
@@ -220,4 +239,4 @@ def scan_secrets(ctx, roots=None, tool="auto"):
         n = scan_builtin(ctx, roots, out)
         ctx.inv.system["secret_tool"] = "eingebaute Regeln"
     out.finish()
-    ctx.log("   %d moegliche Secrets in %d Dateien" % (n, len({p for p, _ in out.by_file})))
+    ctx.log("   %d moegliche Secrets in %d Dateien" % (n, len({p for p, _ in out.hits})))

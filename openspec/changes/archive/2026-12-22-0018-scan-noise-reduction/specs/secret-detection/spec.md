@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Confidence of generic rules
-A match of a rule that only guesses from a name next to a random-looking value SHALL be marked as a possible secret when the file is neither a configuration-like file nor below /etc, and as an identifier when the file is a CycloneDX or SPDX document. Matches of rules that recognise a token format SHALL NOT be downgraded by the kind of file.
+A match of a rule that only guesses from a name next to a random-looking value SHALL be marked as a possible secret when the file is neither a configuration, settings or shell start-up file nor below /etc, and as an identifier when the file is a CycloneDX or SPDX document. Matches of rules that recognise a token format SHALL NOT be downgraded by the kind of file.
 
 #### Scenario: Algorithm listing
 - GIVEN gitleaks reports generic-api-key in a world-readable /home/alice/listing.txt
@@ -14,7 +14,7 @@ A match of a rule that only guesses from a name next to a random-looking value S
 - THEN the token is P2 and the generic match is P4
 
 ### Requirement: gitleaks failures are explained
-When gitleaks returns no readable result for a directory, the scanner SHALL record a note with the directory and the reason and SHALL continue.
+When gitleaks returns no readable result for a directory, the scanner SHALL record a note with the directory and the reason and SHALL continue. When gitleaks reports an error but wrote a result, the scanner SHALL use it and note that it may be incomplete.
 
 #### Scenario: Unknown option
 - GIVEN a gitleaks version that rejects the command line
@@ -24,7 +24,7 @@ When gitleaks returns no readable result for a directory, the scanner SHALL reco
 ## MODIFIED Requirements
 
 ### Requirement: Detect credentials
-The scanner SHALL detect cloud and SaaS tokens, JWTs, credentials in URLs, password assignments in configuration-like files and WireGuard private keys with its built-in rules, and additionally with gitleaks when installed, reporting each file line at most once. All matches of one rule in one file SHALL form one finding that carries the number of matches and their lines.
+The scanner SHALL detect cloud and SaaS tokens, JWTs, credentials in URLs, password assignments in configuration-like files and WireGuard private keys with its built-in rules, and additionally with gitleaks when installed, reporting each file line at most once; a built-in rule that recognises a token format SHALL replace a guess of gitleaks on the same line. All matches of one rule in one file SHALL form one finding that carries the number of matches and their lines.
 
 #### Scenario: AWS key
 - GIVEN /opt/app/.env contains an AWS access key id

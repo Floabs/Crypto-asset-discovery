@@ -8,6 +8,22 @@
 - WHEN the scans are compared
 - THEN the finding is unchanged and no regression is reported
 
+### Requirement: Further secrets are regressions
+A P1 or P2 secret finding whose number of matches grew between two scans SHALL be classified as regressed.
+
+#### Scenario: Second password in a known file
+- GIVEN two scans of /opt/app/.env with one and with two password assignments, both P2
+- WHEN the scans are compared
+- THEN the finding is a regression and the exit code is 1
+
+### Requirement: Host values cannot control the console
+Control characters in progress messages and notes SHALL be replaced before they are printed or logged.
+
+#### Scenario: Escape sequence in a directory name
+- GIVEN a directory whose name contains an escape sequence and a line break
+- WHEN a note names it
+- THEN the console and commands.log show one line without control characters
+
 ## MODIFIED Requirements
 
 ### Requirement: Audit trail

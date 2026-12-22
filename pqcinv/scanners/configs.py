@@ -361,7 +361,8 @@ def scan_postfix(ctx, root="/", live=None):
         a["flags"] = a.get("flags", []) + flags
 
 
-COMMENT = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?:^|(?<=[\s;{}]))#[^\n]*""", re.M)
+# A quoted word (an unterminated one ends with its line, so the pattern stays linear) or a comment.
+COMMENT = re.compile(r"""(?<![^\s;{}])(?:("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|#[^\n]*)""")
 
 
 def strip_comments(text):

@@ -19,6 +19,9 @@ from .i18n import DEFAULT_LANG, Translator
 from .rootfs import RootFS, mark_output
 
 
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 class Context:
     def __init__(self, out_dir, roots, max_file_mb=2, probe_network=True, verbose=False, lang=DEFAULT_LANG,
                  root="/", fs_meta=None, image=None):
@@ -56,6 +59,7 @@ class Context:
         return self.tr.lang
 
     def _emit(self, msg):
+        msg = CONTROL.sub("?", msg)     # file names reach root's terminal: no escape sequences, no forged log lines
         print("[pqc-inventory] " + msg, flush=True)
         self.cmdlog.write("# " + msg + "\n")
 
@@ -63,7 +67,7 @@ class Context:
         self._emit(self.tr.text(msg))
 
     def note(self, msg):
-        self.notes.append(msg)      # Quelltext (deutsch) - der Report uebersetzt beim Schreiben
+        self.notes.append(CONTROL.sub("?", msg))      # Quelltext (deutsch) - der Report uebersetzt beim Schreiben
         self._emit(self.tr("HINWEIS: %s", self.tr.text(msg)))
 
     @staticmethod
@@ -189,6 +193,7 @@ class Inventory:
         self.algorithms = {}     # normierter Name -> dict
         self.libraries = {}      # key -> dict
         self.system = {}
+        self.certs = {}          # SHA-256 fingerprint -> certificate asset (files and live handshakes)
         self._keys = set()
         self._algo_src = {}      # normierter Name -> Rohname, dessen Einstufung gilt
 

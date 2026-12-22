@@ -108,7 +108,7 @@ def test_download_caches_are_left_out_and_named(ctx, tmp_path, monkeypatch):
     h = str(tmp_path / "home")
     third = [h + p for p in ("/go/pkg/mod/github.com/x/y@v1.2.3/a.go", "/go/pkg/mod/cache/download/z.txt",
                              "/.cargo/registry/src/idx/c-1.0/k.rs", "/.m2/repository/g/a/1/a.xml",
-                             "/app/node_modules/m/index.js")]
+                             "/app/node_modules/m/index.js", "/a\nb/node_modules/m/x.js")]
     own = [h + p for p in ("/.m2/settings.xml", "/.cargo/credentials.toml", "/src/pkg/mod/app.env",
                            "/src/pkg/mod/user@example.org/app.env")]
     fake_gitleaks(ctx, monkeypatch, [(p, 1, "github-pat") for p in third + own])
@@ -116,7 +116,7 @@ def test_download_caches_are_left_out_and_named(ctx, tmp_path, monkeypatch):
     secrets.scan_secrets(ctx, [h], tool="gitleaks")
     assert {p for p, _ in secret_assets(ctx)} == set(own)
     note = [n for n in ctx.notes if n.startswith("Secret-Suche:")]
-    assert len(note) == 1 and "(4)" in note[0]
+    assert len(note) == 1 and "(5)" in note[0]
     for c in ("/go/pkg/mod", "/.cargo/registry", "/.m2/repository", "/app/node_modules"):
         assert h + c in note[0]
 
@@ -131,7 +131,7 @@ def test_failed_gitleaks_is_noted_and_never_reuses_a_report(ctx, tmp_path, monke
         result.update(rc=1, stderr="x\nunknown flag: --foo\n", error="")
         return ""
     monkeypatch.setattr(ctx, "run", run)
-    assert secrets.scan_gitleaks(ctx, [str(a), str(b)]) == 0
+    assert secrets.scan_gitleaks(ctx, [str(a), str(b)], secrets.SecretFindings(ctx)) == 0
     assert [n for n in ctx.notes if "gitleaks lieferte kein Ergebnis" in n and "unknown flag" in n][1:]
 
 
@@ -192,7 +192,7 @@ def test_expired_broken_certificate_is_p1_only_in_use(ctx, tmp_path):
         base.update(kw)
         return ctx.inv.add("certificate", name, key=("cert", name), **base)
     unused, home = cert("a"), cert("b", used_by=["Benutzer alice"])
-    used, valid, live = cert("c", used_by=["nginx (/etc/nginx/x)"]), cert("d", flags=[]), cert("e", path="tls://h:443")
+    used, valid, live = cert("c", used_by=["nginx (/etc/nginx/x)"]), cert("d", flags=[]), cert("e", in_use=True)
     output.prioritize(ctx)
     assert [a["priority"] for a in (unused, home, used, valid, live)] == [3, 3, 1, 1, 1]
     assert unused["priority_reason"] == output.WHY_EXPIRED_UNUSED
@@ -349,3 +349,142 @@ def test_cli_end_to_end(tmp_path, lang):
     assert ("Secret search: package" if lang == "en" else "Secret-Suche: Paket-") in report
     sarif = json.loads((out / "findings.sarif").read_text())
     assert [x["locations"][0]["physicalLocation"]["region"]["startLine"] for x in sarif["runs"][0]["results"]] == [1]
+
+
+# ------------------------------------------------------------------------------------------------ review gate
+@need("openssl")
+def test_live_certificate_is_in_use_wherever_its_file_lies(ctx, tmp_path, rsa_key):
+    from pqcinv.scanners import runtime
+    d = tmp_path / "opt"
+    d.mkdir()
+    pems = [make_cert(tmp_path, "r%d" % i, key=rsa_key) for i in range(10)]
+    (d / "peers.pem").write_text("".join(pems))
+    keys.scan_keys(ctx, [str(d)])
+    runtime._inventory_cert(ctx, pems[2], "127.0.0.1", 443)
+    c = certs(ctx)
+    c["r2"]["flags"].append("abgelaufen")
+    output.prioritize(ctx)
+    assert c["r2"]["priority"] == 1 and not c["r2"]["ca_store"] and c["r3"]["priority"] == 4
+
+
+@need("openssl")
+@pytest.mark.parametrize("form", ["der", "symlink"])
+def test_configured_der_file_and_symlink_count_as_use(ctx, tmp_path, rsa_key, form):
+    d = tmp_path / "opt"
+    (d / "a").mkdir(parents=True)
+    (d / "b").mkdir()
+    pems = [make_cert(tmp_path, "r%d" % i, key=rsa_key) for i in range(10)]
+    (d / "a" / "cas.pem").write_text("".join(pems))
+    (d / "b" / "one.pem").write_text(pems[1])
+    ref = d / "b" / "live.der"
+    if form == "der":
+        openssl("x509", "-in", str(d / "b" / "one.pem"), "-outform", "DER", "-out", str(ref))
+    else:
+        ref.symlink_to("one.pem")
+    ctx.path_refs = {str(ref): [("/etc/nginx/nginx.conf", "nginx")]}
+    keys.scan_keys(ctx, [str(d / "a"), str(d / "b")])
+    output.prioritize(ctx)
+    c = certs(ctx)
+    assert c["r1"]["priority"] == 1 and c["r1"]["used_by"] == ["nginx (/etc/nginx/nginx.conf)"]
+
+
+@need("openssl")
+@pytest.mark.parametrize("order", ["ab", "ba"])
+def test_bundle_member_does_not_depend_on_read_order(ctx, tmp_path, rsa_key, order):
+    for sub in "ab":
+        (tmp_path / "opt" / sub).mkdir(parents=True)
+    pems = [make_cert(tmp_path, "r%d" % i, key=rsa_key) for i in range(10)]
+    (tmp_path / "opt" / "a" / "cas.pem").write_text("".join(pems))
+    (tmp_path / "opt" / "b" / "root.pem").write_text(pems[0])
+    keys.scan_keys(ctx, [str(tmp_path / "opt" / s) for s in order])
+    output.prioritize(ctx)
+    assert {a["priority"] for a in certs(ctx).values()} == {4}
+
+
+def test_recognised_format_replaces_the_guess_of_gitleaks(ctx, tmp_path, monkeypatch):
+    d = tmp_path / "srv"
+    d.mkdir()
+    f = d / "client.py"
+    f.write_text('api_key = "ghp_' + "a1B2" * 9 + '"\nother_key = "0123456789abcdef"\n')
+    os.chmod(str(f), 0o644)
+    fake_gitleaks(ctx, monkeypatch, [(str(f), 1, "generic-api-key"), (str(f), 2, "generic-api-key")])
+    secrets.scan_secrets(ctx, [str(d)])
+    output.prioritize(ctx)
+    got = {k[1]: (a["lines"], a["priority"]) for k, a in secret_assets(ctx).items()}
+    assert got == {"GitHub Token": ([1], 2), "generic-api-key": ([2], 3)}
+
+
+def test_settings_files_and_sbom_markers(ctx, tmp_path):
+    for p in ("/home/a/.bashrc", "/srv/www/settings.py", "/srv/www/wp-config.php", "/srv/x.tfvars", "/etc/chromium.d/apikeys"):
+        assert secrets.SETTINGS_LIKE.search(p), p
+    for p in ("/home/a/notes.txt", "/srv/client.py", "/home/a/log.jsonl"):
+        assert not secrets.SETTINGS_LIKE.search(p) and not secrets.CONFIG_LIKE.search(p), p
+    late, tag, app = tmp_path / "late.json", tmp_path / "x.spdx", tmp_path / "app.json"
+    late.write_text('{"packages": "%s",\n"spdxVersion": "SPDX-2.3"}' % ("x" * 200000))
+    tag.write_text("SPDXVersion: SPDX-2.3\n")
+    app.write_text('{"a": "%s"}' % ("x" * 100))
+    out = secrets.SecretFindings(ctx)
+    assert [out._is_sbom(str(p)) for p in (late, tag, app)] == [True, True, False]
+
+
+def test_url_credentials_in_an_sbom_stay_p2(ctx, tmp_path):
+    f = tmp_path / "app.cdx.json"
+    f.write_text('{"bomFormat": "CycloneDX",\n"url": "https://deploy:S3cretPw99@nexus.example.org/repo"}\n')
+    os.chmod(str(f), 0o644)
+    secrets.scan_secrets(ctx, [str(tmp_path)], tool="builtin")
+    output.prioritize(ctx)
+    assert secret_assets(ctx)[(str(f), "Zugangsdaten in URL")]["priority"] == 2
+
+
+def test_incomplete_gitleaks_result_is_noted(ctx, tmp_path, monkeypatch):
+    def run(cmd, result=None, **kw):
+        open(cmd[cmd.index("--report-path") + 1], "w").write("[]")
+        result.update(rc=1, stderr="ERR failed to scan directory", error="")
+        return ""
+    monkeypatch.setattr(ctx, "run", run)
+    secrets.scan_gitleaks(ctx, [str(tmp_path)], secrets.SecretFindings(ctx))
+    assert [n for n in ctx.notes if "unvollstaendig (Exit-Code 1: ERR failed" in n]
+
+
+def test_notes_cannot_control_the_terminal_or_forge_log_lines(ctx, capsys):
+    ctx.note("Pfad /home/x\x1b[2J\n$ rm -rf /\x9b1m")
+    ctx.cmdlog.flush()
+    log = open(os.path.join(ctx.out, "commands.log")).read()
+    for text in (capsys.readouterr().out, log, ctx.notes[0] + "\n"):
+        assert "\x1b" not in text and "\x9b" not in text and text.count("\n") == 1
+
+
+@pytest.mark.parametrize("piece", ['\\"', '"', " '", ' "\\', "# ", "a'b "])
+def test_strip_comments_is_linear(piece):
+    import time
+    t = time.time()
+    configs.strip_comments(piece * 200000)
+    assert time.time() - t < 5
+
+
+def test_stale_syft_sbom_is_not_reused(ctx, tmp_path, monkeypatch):
+    os.makedirs(os.path.join(ctx.raw, "sbom"))
+    open(os.path.join(ctx.raw, "sbom", "syft.cdx.json"), "w").write('{"components": [{"name": "openssl", "purl": "pkg:npm/openssl"}]}')
+    _fake_tool(tmp_path, monkeypatch, "syft", "exit 1\n")
+    software.scan_syft(ctx)
+    assert not ctx.inv.libraries and [n for n in ctx.notes if n.startswith("syft lieferte keine SBOM")]
+
+
+def test_diff_command_accepts_older_scans_and_reports_added_secrets(tmp_path):
+    def new(count):
+        c = _old_secret("/a.env", 1)
+        c["bom-ref"] = diff._secret_ref("generic-api-key", "/a.env")
+        c["properties"].append({"name": "pqc:count", "value": str(count)})
+        return _bom([c])
+    docs = {"old": _bom([_old_secret("/a.env", n) for n in (1, 2, 3)]), "same": new(3), "more": new(4), "less": new(1)}
+    for k, v in docs.items():
+        (tmp_path / k).write_text(json.dumps(v))
+
+    def run(a, b):
+        return subprocess.run([sys.executable, "-m", "pqcinv", "diff", str(tmp_path / a), str(tmp_path / b), "--json"],
+                              cwd=ROOT, capture_output=True, text=True, timeout=60)
+    r = run("old", "same")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["summary"]["unchanged"] == 1
+    assert run("old", "more").returncode == 1 and run("same", "more").returncode == 1
+    assert run("more", "less").returncode == 0

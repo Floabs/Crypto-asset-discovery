@@ -191,7 +191,9 @@ Bibliotheksänderungen (Version, PQC-Fähigkeit).
 **Regression** = eine Fundstelle, deren Priorität (bei Gleichstand: Status) schlechter wurde, oder eine neue
 Fundstelle mit P1/P2. Exit-Code `0` = keine Regression, `1` = Regression (z. B. als CI-Gate), `2` = Aufruf- oder
 Eingabefehler. Unterschiedliche Hosts, Rechte (root/kein root), Werkzeugversionen oder vertauschte Reihenfolge
-werden als Einschränkung im Bericht genannt.
+werden als Einschränkung im Bericht genannt. Mehr Treffer in einem P1/P2-Secret-Fund gelten ebenfalls als
+Verschlechterung. Scans vor 0.2.0 führen jede Secret-Zeile einzeln; `diff` fasst sie je Datei und Regel zusammen
+(nicht bei Flotten-CBOMs aus `merge`).
 
 ## Mehrere Hosts zusammenführen
 

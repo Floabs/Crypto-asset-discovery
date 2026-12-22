@@ -24,6 +24,7 @@ AUTO_FALLBACK = "en"
 SEPARATORS = ("; ", " / ", ", ")
 # templates whose captured value is itself a message id (all other captured values are host data)
 ARG_IDS = frozenset([
+    "gitleaks meldete einen Fehler, Ergebnis fuer %s moeglicherweise unvollstaendig (%s)",
     "gitleaks lieferte kein Ergebnis fuer %s (%s)", "syft meldete einen Fehler, SBOM moeglicherweise unvollstaendig (%s)",
     "syft lieferte keine SBOM (%s) - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst",
     "Image entpacken: %d %s nicht angelegt", "OpenPGP-%s", "requirepass: %s; ACL-Benutzer: %d; aclfile: %s", "TLS deaktiviert (ssl = no), Dienst lauscht auf %s: E-Mails und Anmeldungen unverschluesselt", "TLS deaktiviert (tls-port 0), Dienst lauscht auf %s: Daten und Passwoerter unverschluesselt", "TLS deaktiviert, mongod lauscht auf %s: Daten und Anmeldungen unverschluesselt", "security.authorization nicht aktiviert und mongod lauscht auf %s: Zugriff ohne Anmeldung", "Methode %s (%s): Klartextpasswort, nur durch %s geschuetzt", "Schluessel: %s; Zonen: %s", "smtpd bietet kein TLS an (smtpd_tls_security_level=%s, kein Zertifikat)", "Plugin je Benutzer in der Datenbank pruefen (mysql.user / mysql.global_priv)%s", "Algorithmen: %s; Signierung: %s", "Validierung %s; Vertrauensanker: %s", "dnssec-validation %s; Vertrauensanker: %s", "DNSSEC=%s", "enctypes nicht ermittelt (%s)", "enctypes: %s", "password_encryption=%s; pg_hba: %s", "Schreib-Provider identity: %s unverschluesselt in etcd gespeichert", "Kubernetes-Version unbekannt: Go-Standard-Schluesselaustausch nicht ableitbar%s",
@@ -237,6 +238,8 @@ EN = {
     "   %d moegliche Secrets in %d Dateien": "   %d possible secret(s) in %d file(s)",
     "Secret-Suche: Paket- und Build-Caches mit fremdem Code ausgelassen (%d): %s":
         "Secret search: package and build caches with third-party code left out (%d): %s",
+    "gitleaks meldete einen Fehler, Ergebnis fuer %s moeglicherweise unvollstaendig (%s)":
+        "gitleaks reported an error, the result for %s may be incomplete (%s)",
     "gitleaks lieferte kein Ergebnis fuer %s (%s)": "gitleaks returned no result for %s (%s)",
     "CA-Buendel ausserhalb des Systemspeichers als Vertrauensanker eingestuft (%d; [abgelaufen/gesamt]): %s":
         "CA bundles outside the system store rated as trust anchors (%d; [expired/total]): %s",

@@ -236,11 +236,11 @@ def _add_old_secret(findings, f):
     if g is None:
         findings[f["ref"]] = dict(f, attrs=dict(f["attrs"], **{"pqc:count": "1"}), priorities=[f["priority"]])
         return
-    n, prios = int(g["attrs"]["pqc:count"]) + 1, g["priorities"] + [f["priority"]]
+    n = int(g["attrs"]["pqc:count"]) + 1
+    g["priorities"].append(f["priority"])
     if severity(f) > severity(g):
-        g.update(f)
-    g["attrs"] = dict(g["attrs"], **{"pqc:count": str(n)})
-    g["priorities"] = prios
+        g.update(f, attrs=dict(f["attrs"]))
+    g["attrs"]["pqc:count"] = str(n)
 
 
 def extract(path, bom):
@@ -304,10 +304,17 @@ def _side(f):
             "priority": prio_label(f["priority"]), "reason": f["reason"]}
 
 
+def _more_secrets(o, n):
+    """A further secret in a file that already has some is as bad as a new finding with P1/P2 (0018)."""
+    co, cn = o["attrs"].get("pqc:count", ""), n["attrs"].get("pqc:count", "")
+    return n["kind"] == "secret" and n["priority"] in REGRESSION_NEW_PRIORITIES and \
+        co.isdecimal() and cn.isdecimal() and int(cn) > int(co)
+
+
 def _classify_pair(o, n, match):
     changed = sorted(k for k in set(o["attrs"]) | set(n["attrs"]) if o["attrs"].get(k) != n["attrs"].get(k))
     so, sn = severity(o), severity(n)
-    if sn > so:
+    if sn > so or (sn == so and _more_secrets(o, n)):
         change = "regressed"
     elif sn < so:
         change = "improved"
@@ -658,7 +665,7 @@ def _extract_checked(path, bom):
         info, findings, algorithms, libraries = extract(path, bom)
         for d in [info] + [x for coll in (findings, algorithms, libraries) for x in coll.values()]:
             for k, v in d.items():
-                if k not in ("attrs", "priority", "scan_root") and v is not None and not isinstance(v, str):
+                if k not in ("attrs", "priority", "priorities", "scan_root") and v is not None and not isinstance(v, str):
                     raise TypeError(k)
         return info, findings, algorithms, libraries
     except (TypeError, AttributeError, KeyError, ValueError, RecursionError):

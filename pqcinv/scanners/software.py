@@ -159,7 +159,7 @@ def lib_family(soname):
 # module cache with its "module@version" or "cache" entries; a project may have a directory of that name.
 DOWNLOAD_CACHE = re.compile(r"^(.*?/(?:pkg/mod(?=/(?:cache/|[^@]*@v\d))|\.cargo/(?:registry|git)|\.rustup/toolchains|"
                             r"\.npm/_cacache|\.m2/repository|\.gradle/caches|\.pnpm-store|\.local/share/pnpm/store|"
-                            r"\.yarn/(?:cache|berry/cache)|\.nuget/packages))/")
+                            r"\.yarn/(?:cache|berry/cache)|\.nuget/packages))/", re.S)
 
 
 def iter_files(roots, skip=SKIP_DIRS, fs=None):
@@ -464,6 +464,8 @@ def scan_syft(ctx):
     args = ["syft", "scan", target, "-o", "cyclonedx-json=" + path] + base
     for e in excl:
         args += ["--exclude", e]
+    if os.path.exists(path):
+        os.unlink(path)               # reused output directory: never read an earlier run's SBOM as this one
     res = {}
     ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"}, result=res)
     if res.get("stderr"):

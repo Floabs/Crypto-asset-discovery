@@ -163,16 +163,26 @@ class KeyScanner:
         self.file_certs = []     # fingerprints of the file being read, in order
         self.refs = {}       # Pfad -> [(Konfigdatei, Dienst)] aus configs-Scanner
         self.now = datetime.datetime.now(datetime.timezone.utc)
-        self.certs = {}      # SHA-256 fingerprint -> asset
         self.bundles = {}    # path of a detected CA bundle -> (certificates, expired)
-        self.by_bundle = set()   # fingerprints that are trust anchors only because of the bundle they were found in
+        self._refs = None    # path_refs with symlinks resolved (nginx: live/x.pem -> ../archive/x1.pem)
 
     # ------------------------------------------------------------- Zuordnung
+    def config_users(self, path):
+        """Services whose configuration names the file, directly or through a symlink."""
+        fs = self.ctx.fs
+        if self._refs is None:
+            self._refs = {}
+            for p, v in self.ctx.path_refs.items():
+                for k in {p, fs.realpath(p)}:
+                    self._refs.setdefault(k, []).extend(v)
+        if path.startswith("tls://"):
+            return []
+        return sorted({"%s (%s)" % (svc, cfg) for k in {path, fs.realpath(path)} for cfg, svc in self._refs.get(k, [])})
+
     def attribution(self, path):
         purpose, user = hint(path)
         users = []
-        for cfg, svc in self.ctx.path_refs.get(path, []) + self.ctx.path_refs.get(self.ctx.fs.realpath(path), []):
-            users.append("%s (%s)" % (svc, cfg))
+        users += self.config_users(path)
         if user and not users:
             users.append(user)
         return purpose, sorted(set(users))
@@ -226,32 +236,30 @@ class KeyScanner:
                      spki=_spki_fp(out), format=fmt, ca_store=ca_store, status=status, flags=flags,
                      source=source, algorithms=algs, **base)
         if asset is not None:
-            self.certs[fp] = asset
+            self.inv.certs[fp] = asset
+        if path.startswith("tls://") and fp in self.inv.certs:
+            self.inv.certs[fp]["in_use"] = True      # served live, wherever its file was found first
         return True
 
-    def classify_bundle(self, path, data):
-        """After all certificates of a file: mark the members of a CA bundle as trust anchors (0018)."""
-        fps = list(dict.fromkeys(self.file_certs))
-        assets = [self.certs[fp] for fp in fps if fp in self.certs]
+    def classify_certs(self, path, data):
+        """After all certificates of a file: recognise a CA bundle and collect the evidence of use. A certificate is
+        recorded once, but every place counts, whichever is read first; prioritize() decides (0018)."""
+        assets = [self.inv.certs[fp] for fp in dict.fromkeys(self.file_certs) if fp in self.inv.certs]
         # X.509 v1 roots have no CA flag, but they are self-signed
         cas = [a for a in assets if a["is_ca"] or a["self_signed"]]
-        if len(assets) >= BUNDLE_MIN and len(cas) >= BUNDLE_CA_SHARE * len(assets) and b"PRIVATE KEY-----" not in data:
-            if any(x in path for x in CA_STORE_HINTS):
-                return
+        bundle = len(assets) >= BUNDLE_MIN and len(cas) >= BUNDLE_CA_SHARE * len(assets) and \
+            b"PRIVATE KEY-----" not in data
+        store = any(x in path for x in CA_STORE_HINTS)
+        if bundle and not store:
             self.bundles[path] = (len(assets), sum("abgelaufen" in a["flags"] for a in assets))
-            for a in cas:
-                if a["path"] == path and not a["ca_store"]:
-                    a["ca_store"] = True
-                    a["purpose"] = a["purpose"] or "Vertrauensanker (CA-Buendel)"
-                    self.by_bundle.add(a["fingerprint_sha256"])
-            return
-        # the same certificate configured for a service in a file of its own is in use, not only a trust anchor
-        users = ["%s (%s)" % (svc, cfg) for cfg, svc in self.ctx.path_refs.get(path, [])]
-        for fp in fps:
-            if users and fp in self.by_bundle:
-                self.by_bundle.discard(fp)
-                a = self.certs[fp]
-                a["ca_store"] = False
+        users = self.config_users(path)
+        if not users and not store:
+            users = [u for u in [hint(path)[1]] if u and not u.startswith("Benutzer ")]
+        for a in assets:
+            if bundle and (a["is_ca"] or a["self_signed"]):
+                a["bundle"] = True          # a service that reads the bundle trusts these, it does not present them
+            elif users:
+                a["in_use"] = True
                 a["used_by"] = sorted(set(a["used_by"]) | set(users))
 
     # ------------------------------------------------------- Schluessel (PEM/DER)
@@ -461,6 +469,8 @@ class KeyScanner:
             except OSError:
                 continue
             n += self.handle(path, data, low)
+            if self.file_certs:
+                self.classify_certs(path, data)
         ctx.log("   %d Krypto-Objekte in Dateien gefunden" % n)
         if self.bundles:
             ctx.note("CA-Buendel ausserhalb des Systemspeichers als Vertrauensanker eingestuft (%d; [abgelaufen/gesamt]): %s" % (
@@ -489,8 +499,6 @@ class KeyScanner:
                     n += 1
                 elif label == "PGP PRIVATE KEY BLOCK":
                     n += self.key(blob, path, "private-key", label=label)
-            if self.file_certs:
-                self.classify_bundle(path, data)
             return n
         if b in ("authorized_keys", "authorized_keys2", "known_hosts") or \
                 (low.endswith(".pub") and SSH_PUB_RE.search(data[:2000])):

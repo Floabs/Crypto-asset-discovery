@@ -15,7 +15,7 @@ The scanner SHALL record key exchange, host key, cipher and MAC algorithms of th
 - THEN the sshd entry lists sntrup761x25519-sha512 first and marks its key exchange as PQ-hybrid
 
 ### Requirement: TLS service configuration
-The scanner SHALL record TLS settings of the system OpenSSL configuration, nginx, Apache httpd, Postfix and HAProxy, resolving cipher-string macros to concrete suites. Dovecot is covered by the requirement "Mail service configuration". For Postfix it SHALL use effective values including defaults (postconf with explicit parameter names) and SHALL fall back to parsing main.cf when postconf is not installed.
+The scanner SHALL record TLS settings of the system OpenSSL configuration, nginx, Apache httpd, Postfix and HAProxy, resolving cipher-string macros to concrete suites and ignoring comments. Dovecot is covered by the requirement "Mail service configuration". For Postfix it SHALL use effective values including defaults (postconf with explicit parameter names) and SHALL fall back to parsing main.cf when postconf is not installed.
 
 #### Scenario: nginx groups
 - GIVEN nginx with ssl_ecdh_curve X25519:prime256v1
@@ -31,6 +31,11 @@ The scanner SHALL record TLS settings of the system OpenSSL configuration, nginx
 - GIVEN /etc/postfix/main.cf with smtpd_tls_mandatory_protocols = !SSLv2, !SSLv3 and no postconf binary
 - WHEN the configs module runs
 - THEN a Postfix TLS entry is still recorded from main.cf and a note says that defaults could not be resolved
+
+#### Scenario: Directive named in a comment
+- GIVEN an nginx configuration with the line "# Read up on ssl_ciphers to ensure a secure configuration."
+- WHEN the configs module runs
+- THEN the nginx TLS entry has no cipher list from that line
 
 ### Requirement: VPN configuration
 The scanner SHALL record OpenVPN, WireGuard and strongSwan/IPsec crypto settings without copying key material, and SHALL treat a WireGuard PresharedKey as protection against harvest-now-decrypt-later.

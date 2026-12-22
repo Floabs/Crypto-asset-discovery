@@ -45,6 +45,9 @@ def prioritize(ctx):
         st = a.get("status", "unknown")
         k = a["kind"]
         flags = a.get("flags", [])
+        if a.get("bundle") and not a.get("in_use") and not a.get("ca_store"):
+            a["ca_store"] = True        # only known from a CA bundle (0018)
+            a["purpose"] = a.get("purpose") or "Vertrauensanker (CA-Buendel)"
         cl = [classify(x) for x in a.get("algorithms", []) if classify(x)]
         cnsa_gap = any(c["status"] == "safe" and not c["cnsa2"] for c in cl)
         a["pq_basis"] = pq_bases(cl)
@@ -80,8 +83,8 @@ def prioritize(ctx):
         elif k == "protocol" and a.get("unencrypted"):
             # live probe (0012): the service speaks its protocol but offers no STARTTLS
             p, why = (1, WHY_PLAINTEXT_EXPOSED) if a.get("exposed") else (4, WHY_PLAINTEXT_LOCAL)
-        elif st == "broken" and k == "certificate" and "abgelaufen" in flags and not a.get("exposed") \
-                and not path.startswith("tls://") and not [u for u in a.get("used_by") or [] if not u.startswith("Benutzer ")]:
+        elif st == "broken" and k == "certificate" and "abgelaufen" in flags and not a.get("in_use") \
+                and not [u for u in a.get("used_by") or [] if not u.startswith("Benutzer ")]:
             # nobody accepts it any more and no program is known to use it: not "in use" (0018)
             p, why = 3, WHY_EXPIRED_UNUSED
         elif st == "broken":
