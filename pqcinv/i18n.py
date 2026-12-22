@@ -260,7 +260,7 @@ EN = {
     "gitleaks nicht installiert - eingebaute Regeln verwendet": "gitleaks not installed - using built-in rules",
     "   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto":
         "   %d ELF files checked, %d link crypto libraries, %d with own/embedded crypto",
-    "   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)": "   %d crypto packages from the syft SBOM (non-Debian)",
+    "   %d Krypto-Pakete aus syft-SBOM (ohne Systempakete)": "   %d crypto packages from the syft SBOM (without system packages)",
     "[binaries] Binaries: Linkage an Krypto-Bibliotheken und eingebettete Krypto (Konstanten-Suche)":
         "[binaries] Binaries: linkage to crypto libraries and embedded crypto (constant search)",
     "[libs] Krypto-Bibliotheken und unterstuetzte Verfahren": "[libs] Crypto libraries and supported algorithms",

@@ -449,17 +449,17 @@ def scan_syft(ctx):
     ctx.log("[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete")
     path = os.path.join(ctx.raw, "sbom", "syft.cdx.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    # syft takes excludes relative to the scanned directory only: "./", "*/" or "**/", never "/proc/**"
     if ctx.live:
-        target, pre = "dir:/", "/"
-        own = [ctx.out]
-        base = []
+        target, base = "dir:/", []
+        own = sorted({ctx.out.lstrip("/"), os.path.realpath(ctx.out).lstrip("/")})
     else:
-        # image: syft resolves the tree itself; excludes are relative to the scanned directory
-        target, pre = "dir:" + ctx.fs.root, "./"
+        target = "dir:" + ctx.fs.root
         base = ["--base-path", ctx.fs.root]       # syft: never follow links above the image root
-        own = [ctx.fs.guest(ctx.out)[1:] if _inside(ctx.out, ctx.fs.root) else None]
-    excl = [pre + d + "/**" for d in ("proc", "sys", "dev", "run", "tmp")]
-    excl += [(o if ctx.live else "./" + o) + "/**" for o in own if o]
+        own = [ctx.fs.guest(ctx.out).lstrip("/")] if _inside(ctx.out, ctx.fs.root) else []
+    excl = ["./%s/**" % d for d in ["proc", "sys", "dev", "run", "tmp"] + own]
+    # syft reads *.cdx.json files as package lists: earlier scans are not installed software
+    excl += ["**/cbom.cdx.json", "**/raw/sbom/**"]
     # no -q: warnings and the reason of a failure go to stderr, kept in raw/ (0018)
     args = ["syft", "scan", target, "-o", "cyclonedx-json=" + path] + base
     for e in excl:
@@ -487,14 +487,16 @@ def scan_syft(ctx):
     n = 0
     for c in bom.get("components", []):
         name = c.get("name", "")
-        if not SYFT_CRYPTO.search(name.split("/")[-1] if "/" in name and not name.startswith("golang") else name):
+        if c.get("type") in ("file", "operating-system"):
+            continue      # syft also lists the files that belong to packages
+        if not (SYFT_CRYPTO.search(name) or SYFT_CRYPTO.search(name.split("/")[-1])):
             continue
         purl = c.get("purl", "")
         eco = purl.split("/")[0].replace("pkg:", "") if purl else "?"
-        if eco == "deb":
-            continue      # Debian-Pakete deckt scan_libraries bereits ab
+        if eco in ("deb", "rpm", "alpm", "apk"):
+            continue      # Systempakete deckt scan_libraries bereits ab
         locs = {p.get("value") for p in c.get("properties", []) if p.get("name", "").endswith("location:0:path")}
         ctx.inv.lib("%s (%s)" % (name, eco), paths=locs or {purl}, versions={name: c.get("version", "")},
                     ecosystem="language", purl=purl)
         n += 1
-    ctx.log("   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)" % n)
+    ctx.log("   %d Krypto-Pakete aus syft-SBOM (ohne Systempakete)" % n)

@@ -26,6 +26,9 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 chmod 0600 /etc/e2e-tls/server.key
 ssh-keygen -q -t ed25519 -N "" -C e2e -f /root/.ssh/id_ed25519
 printf 'AWS_ACCESS_KEY_ID=AKIAE2ETESTE2ETEST77\nDB_PASSWORD=E2eS3cretValue!\n' > /srv/e2e/app/.env
+# only syft reads lock files: proves that its SBOM reaches the inventory
+printf '%s\n' '{"name":"e2e","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"e2e","version":"1.0.0"},' \
+  '"node_modules/node-forge":{"version":"1.3.1"}}}' > /srv/e2e/app/package-lock.json
 
 step "service config fixtures (0009: databases, DNSSEC, Kubernetes, Kerberos KDC)"
 sh /src/tests/distro/service-fixtures.sh

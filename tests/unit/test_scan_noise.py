@@ -489,3 +489,33 @@ def test_diff_command_accepts_older_scans_and_reports_added_secrets(tmp_path):
     assert json.loads(r.stdout)["summary"]["unchanged"] == 1
     assert run("old", "more").returncode == 1 and run("same", "more").returncode == 1
     assert run("more", "less").returncode == 0
+
+
+def test_live_syft_excludes_are_relative_to_the_scanned_directory(ctx, monkeypatch):
+    # syft rejects "/proc/**" and then writes no SBOM at all
+    calls = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: calls.append(cmd) or "")
+    software.scan_syft(ctx)
+    cmd = calls[0]
+    excl = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--exclude"]
+    assert ctx.live and cmd[2] == "dir:/"
+    assert excl and all(e.startswith(("./", "*/", "**/")) and not e.startswith(".//") for e in excl), excl
+    assert "./proc/**" in excl and "." + os.path.realpath(ctx.out) + "/**" in excl
+    assert "**/cbom.cdx.json" in excl         # earlier scans are not installed packages
+
+
+def test_syft_sbom_adds_only_language_packages(ctx, tmp_path, monkeypatch):
+    comps = [{"type": "library", "name": "node-forge", "version": "1.3.1", "purl": "pkg:npm/node-forge@1.3.1",
+              "properties": [{"name": "syft:location:0:path", "value": "/srv/app/package-lock.json"}]},
+             {"type": "library", "name": "github.com/cloudflare/circl", "version": "v1.3.7",
+              "purl": "pkg:golang/github.com/cloudflare/circl@v1.3.7"},
+             {"type": "file", "name": "/usr/lib/libssl.so.3"}]
+    comps += [{"type": "library", "name": "openssl", "version": "3", "purl": "pkg:%s/x/openssl@3" % e}
+              for e in ("deb", "rpm", "alpm", "apk")]
+    (tmp_path / "bom.json").write_text(json.dumps({"components": comps}))
+    _fake_tool(tmp_path, monkeypatch, "syft", 'for a; do case "$a" in cyclonedx-json=*) '
+               'cat %s > "${a#cyclonedx-json=}";; esac; done\n' % (tmp_path / "bom.json"))
+    software.scan_syft(ctx)
+    assert set(ctx.inv.libraries) == {"node-forge (npm)", "github.com/cloudflare/circl (golang)"}
+    assert ctx.inv.libraries["node-forge (npm)"]["paths"] == {"/srv/app/package-lock.json"}
