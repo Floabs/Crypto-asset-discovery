@@ -148,6 +148,8 @@ def build_parser(t):
     ap.add_argument("--no-probe", action="store_true", help=t("keine TLS/SSH-Handshakes gegen lokale Dienste"))
     ap.add_argument("--max-file-mb", type=int, default=2,
                     help=t("max. Dateigroesse fuer Schluessel/Secret-Suche (MB)"))
+    ap.add_argument("--syft-timeout", type=int, default=software.SYFT_TIMEOUT_MIN, metavar="MIN",
+                    help=t("Zeitlimit fuer syft in Minuten (Standard: 60, 0 = unbegrenzt)"))
     ap.add_argument("--secrets-tool", choices=["auto", "gitleaks", "builtin"], default="auto")
     ap.add_argument("--lang", choices=list(LANG_CHOICES), default=DEFAULT_LANG,
                     help=t("Sprache von report.md, CSV-Werten und Konsole (Standard: de; auto = aus LANGUAGE/LC_ALL/"
@@ -267,7 +269,7 @@ def _scan(args, t, root, fs_meta=None, image=None, image_notes=()):
     ctx.log("Ausgabe nach %s" % ctx.out)
     configs.build_path_refs(ctx)          # fuer die Zuordnung Schluessel -> Programm
     steps = [("libs", lambda: software.scan_libraries(ctx)),
-             ("sbom", lambda: software.scan_syft(ctx)),
+             ("sbom", lambda: software.scan_syft(ctx, max(0, args.syft_timeout))),
              ("binaries", lambda: software.scan_binaries(ctx, split(args.bin_paths), deep=not args.fast)),
              ("configs", lambda: configs.scan_configs(ctx)),
              ("keys", lambda: keys.scan_keys(ctx, ["/"] if args.full else split(args.key_paths))),

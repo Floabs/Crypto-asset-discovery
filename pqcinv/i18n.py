@@ -210,6 +210,14 @@ EN = {
 
     # ------------------------------------------------------------------ scanners: notes and console
     "HINWEIS: %s": "NOTE: %s",
+    "   %s laeuft noch (%d min)": "   %s is still running (%d min)",
+    "zuletzt fertig: %s": "last finished: %s",
+    "liest das Dateisystem ein": "reading the file system",
+    "syft: Netz- und Freigabe-Dateisysteme nicht durchsucht (%d): %s":
+        "syft: network and shared file systems not searched (%d): %s",
+    "Zeitlimit fuer syft in Minuten (Standard: 60, 0 = unbegrenzt)":
+        "time limit for syft in minutes (default: 60, 0 = unlimited)",
+    "   %s laeuft noch (%d min, Abbruch nach %d min)": "   %s is still running (%d min, stopped after %d min)",
     "Ausgabe nach %s": "Output to %s",
     "Abgebrochen in Modul %s": "Aborted in module %s",
     "Modul %s fehlgeschlagen: %s": "Module %s failed: %s",
@@ -260,7 +268,7 @@ EN = {
     "gitleaks nicht installiert - eingebaute Regeln verwendet": "gitleaks not installed - using built-in rules",
     "   %d ELF-Dateien geprueft, %d linken Krypto-Bibliotheken, %d mit eigener/eingebetteter Krypto":
         "   %d ELF files checked, %d link crypto libraries, %d with own/embedded crypto",
-    "   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)": "   %d crypto packages from the syft SBOM (non-Debian)",
+    "   %d Krypto-Pakete aus syft-SBOM (ohne Systempakete)": "   %d crypto packages from the syft SBOM (without system packages)",
     "[binaries] Binaries: Linkage an Krypto-Bibliotheken und eingebettete Krypto (Konstanten-Suche)":
         "[binaries] Binaries: linkage to crypto libraries and embedded crypto (constant search)",
     "[libs] Krypto-Bibliotheken und unterstuetzte Verfahren": "[libs] Crypto libraries and supported algorithms",

@@ -149,10 +149,12 @@ def scan_gitleaks(ctx, roots, out):
         rep = os.path.join(ctx.tmp, "gitleaks.json")
         res = {}
         ctx.run(["gitleaks", "dir", hroot, "--redact", "--no-banner", "--exit-code", "0", "--report-format", "json",
-                 "--report-path", rep, "--max-target-megabytes", str(max(1, ctx.max_file // 1048576))], timeout=1800, result=res)
+                 "--report-path", rep, "--max-target-megabytes", str(max(1, ctx.max_file // 1048576))], timeout=1800, result=res,
+                progress="gitleaks")
         if not os.path.exists(rep):
             ctx.run(["gitleaks", "detect", "--no-git", "--source", hroot, "--redact", "--no-banner", "--exit-code", "0",
-                     "--report-format", "json", "--report-path", rep], timeout=1800, result=res)
+                     "--report-format", "json", "--report-path", rep], timeout=1800, result=res,
+                progress="gitleaks")
         try:
             data = json.load(open(rep))
         except (OSError, ValueError):

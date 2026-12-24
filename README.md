@@ -261,7 +261,7 @@ ein Host fehlgeschlagen.
 ```
 pqc-inventory [-o DIR] [-m libs,binaries,keys,configs,runtime,secrets,sbom] [--skip MODULE,...]
               [--key-paths P,..] [--bin-paths P,..] [--secret-paths P,..] [--full] [--fast]
-              [--no-probe] [--max-file-mb N] [--secrets-tool auto|gitleaks|builtin] [--lang de|en|auto]
+              [--no-probe] [--max-file-mb N] [--syft-timeout MIN] [--secrets-tool auto|gitleaks|builtin] [--lang de|en|auto]
               [--root DIR | --image PATH [--image-ref REF] [--platform OS/ARCH] [--image-max-gb N]]
 ```
 

@@ -489,3 +489,107 @@ def test_diff_command_accepts_older_scans_and_reports_added_secrets(tmp_path):
     assert json.loads(r.stdout)["summary"]["unchanged"] == 1
     assert run("old", "more").returncode == 1 and run("same", "more").returncode == 1
     assert run("more", "less").returncode == 0
+
+
+def test_live_syft_excludes_are_relative_to_the_scanned_directory(ctx, monkeypatch):
+    # syft rejects "/proc/**" and then writes no SBOM at all
+    calls = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: calls.append(cmd) or "")
+    software.scan_syft(ctx)
+    cmd = calls[0]
+    excl = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--exclude"]
+    assert ctx.live and cmd[2] == "dir:/"
+    assert excl and all(e.startswith(("./", "*/", "**/")) and not e.startswith(".//") for e in excl), excl
+    assert "./proc/**" in excl and "." + os.path.realpath(ctx.out) + "/**" in excl
+    assert "**/cbom.cdx.json" in excl         # earlier scans are not installed packages
+
+
+def test_syft_sbom_adds_only_language_packages(ctx, tmp_path, monkeypatch):
+    comps = [{"type": "library", "name": "node-forge", "version": "1.3.1", "purl": "pkg:npm/node-forge@1.3.1",
+              "properties": [{"name": "syft:location:0:path", "value": "srv/app/package-lock.json"}]},
+             {"type": "library", "name": "node-forge", "version": "0.10.0", "purl": "pkg:npm/node-forge@0.10.0"},
+             {"type": "library", "name": "github.com/cloudflare/circl", "version": "v1.3.7",
+              "purl": "pkg:golang/github.com/cloudflare/circl@v1.3.7"},
+             {"type": "file", "name": "/usr/lib/libssl.so.3"}]
+    comps += [{"type": "library", "name": "openssl", "version": "3", "purl": "pkg:%s/x/openssl@3" % e}
+              for e in ("deb", "rpm", "alpm", "apk")]
+    (tmp_path / "bom.json").write_text(json.dumps({"components": comps}))
+    _fake_tool(tmp_path, monkeypatch, "syft", 'for a; do case "$a" in cyclonedx-json=*) '
+               'cat %s > "${a#cyclonedx-json=}";; esac; done\n' % (tmp_path / "bom.json"))
+    software.scan_syft(ctx)
+    assert set(ctx.inv.libraries) == {"node-forge (npm)", "github.com/cloudflare/circl (golang)"}
+    assert ctx.inv.libraries["node-forge (npm)"]["versions"] == {"node-forge": "0.10.0, 1.3.1"}
+    assert "/srv/app/package-lock.json" in ctx.inv.libraries["node-forge (npm)"]["paths"]
+
+
+# ------------------------------------------------------------------------------------------------ 0019
+def test_syft_runs_offline_and_bounded(ctx, monkeypatch):
+    # the defaults start `go list` per go.mod: hours on a developer machine, downloads into the module cache
+    calls = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: calls.append((cmd, kw)) or "")
+    software.scan_syft(ctx)
+    cmd, kw = calls[0]
+    env = kw["env"]
+    assert env["SYFT_GOLANG_USE_PACKAGES_LIB"] == "false" and env["GOPROXY"] == "off"
+    assert env["SYFT_CACHE_DIR"].startswith(ctx.tmp)            # nothing is written into the user's home
+    assert kw["timeout"] == 3600 and kw["progress"] == "syft"
+    assert "./usr/share/doc/**" in cmd and "**/go/pkg/mod/**" in cmd
+
+
+def test_syft_cache_patterns_match_the_download_caches():
+    for d in software.SYFT_CACHES:
+        f = "/home/a/" + d + ("/cache/x/y" if d == "go/pkg/mod" else "/x/y")
+        assert secrets.cache_dir(f) or "containers" in d, d
+
+
+def test_slow_tool_shows_progress_and_stops(ctx, monkeypatch, capsys):
+    from pqcinv import core
+    monkeypatch.setattr(core, "HEARTBEAT", 0.2)
+    res = {}
+    ctx.run(["sleep", "5"], timeout=1, result=res, progress="syft")
+    out = capsys.readouterr().out
+    assert res["error"] == "timeout" and "syft laeuft noch" in out
+    assert "laeuft noch" not in open(os.path.join(ctx.out, "commands.log")).read()
+
+
+def test_diff_output_is_not_scanned(ctx, tmp_path):
+    out, mixed = tmp_path / "vergleich", tmp_path / "project"
+    for d in (out, mixed):
+        d.mkdir()
+        for n in ("diff.md", "diff.json"):
+            (d / n).write_text("x")
+    (mixed / ".env").write_text("x")
+    seen = {os.path.join(dp, f) for dp, _, fns in ctx.fs.walk(str(tmp_path)) for f in fns}
+    assert not [p for p in seen if p.startswith(str(out))]
+    assert str(mixed / ".env") in seen             # diff -o into a used directory hides nothing
+    assert ctx.fs.in_scan_output(str(out / "diff.json")) and not ctx.fs.in_scan_output(str(mixed / "diff.json"))
+    assert str(out) in ctx.fs.skipped_outputs
+
+
+def test_syft_time_limit_is_an_option(ctx, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: seen.append(kw["timeout"]) or "")
+    software.scan_syft(ctx, 90)
+    software.scan_syft(ctx, 0)
+    assert seen == [5400, None]
+
+
+def test_progress_names_the_last_step_and_keeps_stderr(ctx, monkeypatch, capsys):
+    from pqcinv import core
+    monkeypatch.setattr(core, "HEARTBEAT", 0.4)
+    res = {}
+    ctx.run(["sh", "-c", "sleep 0.7; echo 'INFO task completed elapsed=1s task=java-archive-cataloger' >&2; sleep 0.6; "
+             "echo last >&2; sleep 5"], timeout=2, result=res, progress="syft", step=software._syft_step)
+    out = capsys.readouterr().out
+    assert "liest das Dateisystem ein" in out and "zuletzt fertig: java-archive-cataloger" in out
+    assert res["error"] == "timeout" and res["stderr"].endswith("last\n")      # nothing overwritten by the reader
+
+
+def test_shared_mounts_are_left_out():
+    text = ("/dev/sda2 / btrfs rw 0 0\nhost:/x /mnt/nfs nfs4 rw 0 0\nvmhgfs-fuse /mnt/hgfs fuse.vmhgfs-fuse rw 0 0\n"
+            "share /media/my\\040share vboxsf rw 0 0\ngvfsd /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0\n"
+            "/dev/sdb1 /data fuseblk rw 0 0\n")
+    assert software.shared_mounts(text) == ["/media/my share", "/mnt/hgfs", "/mnt/nfs"]

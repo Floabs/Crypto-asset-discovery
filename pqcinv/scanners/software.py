@@ -440,7 +440,48 @@ SYFT_CRYPTO = re.compile(r"(?i)^(openssl|libssl|libcrypto|gnutls|libgcrypt|nettl
                          r"golang\.org/x/crypto|github\.com/cloudflare/circl|ring|rustls|aws-lc|openssh|libssh2?)\b")
 
 
-def scan_syft(ctx):
+# syft's defaults are made for images and single projects (0019). On a whole host they start `go list` for every go.mod,
+# which downloads modules and takes hours with a filled module cache, and hash every file that belongs to a package.
+# syft also opens every file below the scanned directory once to detect its type. On a cold disk that is most of the
+# run time, so directories and file types that never declare a package are left out.
+SYFT_ENV = {"SYFT_CHECK_FOR_APP_UPDATE": "false", "SYFT_GOLANG_USE_PACKAGES_LIB": "false", "GOPROXY": "off",
+            "GOTOOLCHAIN": "local"}
+SYFT_TIMEOUT_MIN = 60
+# language packages plus conda; the libs module covers system packages
+SYFT_CATALOGERS = "-file,language,+conda-meta-cataloger"
+# the directories of DOWNLOAD_CACHE as syft patterns: downloaded, not installed
+SYFT_CACHES = ("go/pkg/mod", ".cargo/registry", ".cargo/git", ".rustup/toolchains", ".npm/_cacache", ".m2/repository",
+               ".gradle/caches", ".pnpm-store", ".local/share/pnpm/store", ".yarn/cache", ".yarn/berry/cache",
+               ".nuget/packages", ".cache", ".git/objects", ".local/share/containers/storage/overlay")
+SYFT_SKIP_DIRS = tuple(d.lstrip("/") for d in SKIP_DIRS) + (
+    "boot", "usr/include", "usr/src", "usr/share/fonts", "usr/share/icons", "usr/share/info", "usr/share/locale",
+    "usr/share/man", "usr/share/zoneinfo", "var/cache", "var/lib/containers/storage/overlay", "var/lib/dpkg", "var/log")
+# source, documentation, media: packages are declared in metadata, lock files, archives and binaries
+SYFT_SKIP_TYPES = ("a bmp c cc cjs class cpp css csv erb gif go gz h hh hpp htm html ico java jpeg jpg js jsx less log lua "
+                   "map md mjs mo mp3 mp4 o ogg otf pdf php pl pm png po py pyc pyi pyo rb rs rst scss sh sql svg ts tsx "
+                   "ttf wav webp woff woff2 xz zst").split()
+SHARED_FS = re.compile(r"^(nfs\d?|cifs|smb3|smbfs|9p|virtiofs|vboxsf|vmhgfs|afs|ceph|glusterfs|fuse\..+)$")
+
+
+def shared_mounts(text):
+    """Mount points of network and shared file systems (NFS, SMB, VM shared folders, FUSE) from /proc/self/mounts."""
+    out = set()
+    for line in text.splitlines():
+        f = line.split(" ")
+        if len(f) > 2 and SHARED_FS.match(f[2]):
+            p = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), f[1])
+            if not any((p + "/").startswith("/" + d + "/") for d in SYFT_SKIP_DIRS):
+                out.add(p)
+    return sorted(out)
+
+
+def _syft_step(stderr):
+    """Last finished step from the output of `syft -v`, for the progress line."""
+    done = re.findall(r"task completed .*task=([\w-]+)", stderr)
+    return done[-1] if done else ""
+
+
+def scan_syft(ctx, limit_min=SYFT_TIMEOUT_MIN):
     """Falls syft installiert ist: SBOM des Dateisystems erzeugen und Krypto-Pakete aller Oekosysteme uebernehmen."""
     if not ctx.have("syft"):
         ctx.note("syft nicht installiert - Krypto-Pakete aus pip/npm/Maven/Go nur per Dateisystem-Heuristik erfasst "
@@ -449,25 +490,32 @@ def scan_syft(ctx):
     ctx.log("[sbom] SBOM mit syft (alle Paket-Oekosysteme) -> Krypto-Pakete")
     path = os.path.join(ctx.raw, "sbom", "syft.cdx.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    # syft takes excludes relative to the scanned directory only: "./", "*/" or "**/", never "/proc/**"
     if ctx.live:
-        target, pre = "dir:/", "/"
-        own = [ctx.out]
-        base = []
+        target, base = "dir:/", []
+        own = sorted({ctx.out.lstrip("/"), os.path.realpath(ctx.out).lstrip("/")})
+        shared = shared_mounts(ctx.fs.read_text("/proc/self/mounts") or "")
+        if shared:
+            ctx.note("syft: Netz- und Freigabe-Dateisysteme nicht durchsucht (%d): %s" % (len(shared), ", ".join(shared)))
+        own += [p.lstrip("/") for p in shared]
     else:
-        # image: syft resolves the tree itself; excludes are relative to the scanned directory
-        target, pre = "dir:" + ctx.fs.root, "./"
+        target = "dir:" + ctx.fs.root
         base = ["--base-path", ctx.fs.root]       # syft: never follow links above the image root
-        own = [ctx.fs.guest(ctx.out)[1:] if _inside(ctx.out, ctx.fs.root) else None]
-    excl = [pre + d + "/**" for d in ("proc", "sys", "dev", "run", "tmp")]
-    excl += [(o if ctx.live else "./" + o) + "/**" for o in own if o]
-    # no -q: warnings and the reason of a failure go to stderr, kept in raw/ (0018)
-    args = ["syft", "scan", target, "-o", "cyclonedx-json=" + path] + base
+        own = [ctx.fs.guest(ctx.out).lstrip("/")] if _inside(ctx.out, ctx.fs.root) else []
+    excl = ["./%s/**" % d for d in list(SYFT_SKIP_DIRS) + own]
+    # syft reads *.cdx.json files as package lists: earlier scans are not installed software
+    excl += ["**/cbom.cdx.json", "**/raw/sbom/**"]
+    excl += ["**/%s/**" % d for d in SYFT_CACHES]
+    excl.append("**/*.{%s}" % ",".join(SYFT_SKIP_TYPES))
+    # -v: the reason of a failure (0018) and the duration of every step go to stderr, kept in raw/
+    args = ["syft", "scan", target, "-o", "cyclonedx-json=" + path, "-v", "--select-catalogers=" + SYFT_CATALOGERS] + base
     for e in excl:
         args += ["--exclude", e]
     if os.path.exists(path):
         os.unlink(path)               # reused output directory: never read an earlier run's SBOM as this one
     res = {}
-    ctx.run(args, timeout=3600, env={"SYFT_CHECK_FOR_APP_UPDATE": "false"}, result=res)
+    ctx.run(args, timeout=limit_min * 60 or None, env=dict(SYFT_ENV, SYFT_CACHE_DIR=os.path.join(ctx.tmp, "syft")), result=res,
+            progress="syft", step=_syft_step)
     if res.get("stderr"):
         ctx.save_raw("sbom/syft-stderr.txt", res["stderr"])
     import json
@@ -485,16 +533,22 @@ def scan_syft(ctx):
     if res.get("rc"):
         ctx.note("syft meldete einen Fehler, SBOM moeglicherweise unvollstaendig (%s)" % failure_reason(res))
     n = 0
+    versions = {}
     for c in bom.get("components", []):
         name = c.get("name", "")
-        if not SYFT_CRYPTO.search(name.split("/")[-1] if "/" in name and not name.startswith("golang") else name):
+        if c.get("type") in ("file", "operating-system"):
+            continue      # syft also lists the files that belong to packages
+        if not (SYFT_CRYPTO.search(name) or SYFT_CRYPTO.search(name.split("/")[-1])):
             continue
         purl = c.get("purl", "")
         eco = purl.split("/")[0].replace("pkg:", "") if purl else "?"
-        if eco == "deb":
-            continue      # Debian-Pakete deckt scan_libraries bereits ab
-        locs = {p.get("value") for p in c.get("properties", []) if p.get("name", "").endswith("location:0:path")}
-        ctx.inv.lib("%s (%s)" % (name, eco), paths=locs or {purl}, versions={name: c.get("version", "")},
+        if eco in ("deb", "rpm", "alpm", "apk"):
+            continue      # Systempakete deckt scan_libraries bereits ab
+        # a directory scan names files relative to the scanned directory
+        locs = {"/" + p.get("value", "").lstrip("/") for p in c.get("properties", []) if p.get("name", "").endswith("location:0:path")}
+        key = "%s (%s)" % (name, eco)
+        versions.setdefault(key, set()).add(c.get("version") or "")
+        ctx.inv.lib(key, paths=locs or {purl}, versions={name: ", ".join(sorted(versions[key] - {""}))},
                     ecosystem="language", purl=purl)
         n += 1
-    ctx.log("   %d Krypto-Pakete aus syft-SBOM (nicht-Debian)" % n)
+    ctx.log("   %d Krypto-Pakete aus syft-SBOM (ohne Systempakete)" % n)

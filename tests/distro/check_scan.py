@@ -185,6 +185,23 @@ report = read("report.md")
 check("report names the distribution", cbom["metadata"]["component"]["version"] in report)
 check("no Python traceback in commands.log", "Traceback (most recent call last)" not in read("commands.log"))
 
+if os.environ.get("PQC_E2E_EXTERNAL") == "1" and not IMAGE:
+    sbom = os.path.join(SCAN, "raw", "sbom", "syft.cdx.json")
+    pkgs = []
+    if os.path.isfile(sbom) and os.path.getsize(sbom):
+        pkgs = json.loads(read(os.path.join("raw", "sbom", "syft.cdx.json"))).get("components", [])
+    check("syft SBOM of the live host is not empty", len(pkgs) >= 1, "%d components" % len(pkgs))
+    check("syft reported no error", "syft lieferte keine SBOM" not in report and "syft meldete" not in report,
+          str([ln for ln in report.splitlines() if "syft" in ln][:5]))
+    check("npm package from the syft SBOM is in the CBOM",
+          any(c["name"] == "node-forge (npm)" and c.get("version") == "1.3.1" for c in libs), str([c["name"] for c in libs]))
+    check("system packages are not listed twice",
+          not [c["name"] for c in libs if re.search(r"\((deb|rpm|alpm|apk|\?)\)$", c["name"])],
+          str([c["name"] for c in libs]))
+    syft_cmd = [ln for ln in read("commands.log").splitlines() if ln.startswith("$ syft ")]
+    check("syft runs with the bounded settings of a host scan", len(syft_cmd) == 1 and
+          "--select-catalogers=-file,language" in syft_cmd[0] and "go/pkg/mod" in syft_cmd[0], str(syft_cmd))
+
 user = os.path.join(OUT, "scan-user", "report.md")
 if os.path.isdir(os.path.join(OUT, "scan-user")):
     ok = os.path.isfile(user)

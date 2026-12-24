@@ -59,14 +59,23 @@ fi
 [ "$JAVA" -eq 1 ] && PKGS="$PKGS $JAVA_PKG"
 log "package manager: $PM"
 log "installing: $PKGS"
-case "$PM" in
-  apt) export DEBIAN_FRONTEND=noninteractive
-       apt-get update -qq && apt-get install -y -qq --no-install-recommends $PKGS >/dev/null ;;
-  dnf|yum) $PM install -y -q $PKGS >/dev/null ;;
-  zypper) zypper --non-interactive --quiet install --no-recommends $PKGS >/dev/null ;;
-  pacman) pacman -Sy --noconfirm --needed --quiet $PKGS >/dev/null ;;
-  apk) apk add --no-cache --quiet $PKGS >/dev/null ;;
-esac
+pm_install() {
+  case "$PM" in
+    apt) apt-get update -qq && apt-get install -y -qq --no-install-recommends $PKGS >/dev/null ;;
+    dnf|yum) $PM install -y -q $PKGS >/dev/null ;;
+    zypper) zypper --non-interactive --quiet install --no-recommends $PKGS >/dev/null ;;
+    pacman) pacman -Sy --noconfirm --needed --quiet $PKGS >/dev/null ;;
+    apk) apk add --no-cache --quiet $PKGS >/dev/null ;;
+  esac
+}
+export DEBIAN_FRONTEND=noninteractive
+# a mirror that is unreachable or being updated usually works again (or is another one) shortly after
+try=1
+until pm_install; do
+  [ "$try" -lt 3 ] || { echo "package installation failed after $try attempts" >&2; exit 1; }
+  log "package installation failed, retrying in $((try * 20)) s"
+  sleep $((try * 20)); try=$((try + 1))
+done
 
 # ------------------------------------------------------------ pick a Python >= 3.8
 PY=""
