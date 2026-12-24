@@ -534,14 +534,14 @@ def test_syft_runs_offline_and_bounded(ctx, monkeypatch):
     env = kw["env"]
     assert env["SYFT_GOLANG_USE_PACKAGES_LIB"] == "false" and env["GOPROXY"] == "off"
     assert env["SYFT_CACHE_DIR"].startswith(ctx.tmp)            # nothing is written into the user's home
-    assert kw["timeout"] <= 900 and kw["progress"] == "syft"
-    assert "--select-catalogers=-file" in cmd and "**/go/pkg/mod/**" in cmd
+    assert kw["timeout"] == 3600 and kw["progress"] == "syft"
+    assert "./usr/share/doc/**" in cmd and "**/go/pkg/mod/**" in cmd
 
 
 def test_syft_cache_patterns_match_the_download_caches():
     for d in software.SYFT_CACHES:
         f = "/home/a/" + d + ("/cache/x/y" if d == "go/pkg/mod" else "/x/y")
-        assert software.DOWNLOAD_CACHE.match(f), d
+        assert secrets.cache_dir(f) or "containers" in d, d
 
 
 def test_slow_tool_shows_progress_and_stops(ctx, monkeypatch, capsys):
@@ -566,3 +566,30 @@ def test_diff_output_is_not_scanned(ctx, tmp_path):
     assert str(mixed / ".env") in seen             # diff -o into a used directory hides nothing
     assert ctx.fs.in_scan_output(str(out / "diff.json")) and not ctx.fs.in_scan_output(str(mixed / "diff.json"))
     assert str(out) in ctx.fs.skipped_outputs
+
+
+def test_syft_time_limit_is_an_option(ctx, monkeypatch):
+    seen = []
+    monkeypatch.setattr(ctx, "have", lambda t: t == "syft")
+    monkeypatch.setattr(ctx, "run", lambda cmd, **kw: seen.append(kw["timeout"]) or "")
+    software.scan_syft(ctx, 90)
+    software.scan_syft(ctx, 0)
+    assert seen == [5400, None]
+
+
+def test_progress_names_the_last_step_and_keeps_stderr(ctx, monkeypatch, capsys):
+    from pqcinv import core
+    monkeypatch.setattr(core, "HEARTBEAT", 0.4)
+    res = {}
+    ctx.run(["sh", "-c", "sleep 0.7; echo 'INFO task completed elapsed=1s task=java-archive-cataloger' >&2; sleep 0.6; "
+             "echo last >&2; sleep 5"], timeout=2, result=res, progress="syft", step=software._syft_step)
+    out = capsys.readouterr().out
+    assert "liest das Dateisystem ein" in out and "zuletzt fertig: java-archive-cataloger" in out
+    assert res["error"] == "timeout" and res["stderr"].endswith("last\n")      # nothing overwritten by the reader
+
+
+def test_shared_mounts_are_left_out():
+    text = ("/dev/sda2 / btrfs rw 0 0\nhost:/x /mnt/nfs nfs4 rw 0 0\nvmhgfs-fuse /mnt/hgfs fuse.vmhgfs-fuse rw 0 0\n"
+            "share /media/my\\040share vboxsf rw 0 0\ngvfsd /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0\n"
+            "/dev/sdb1 /data fuseblk rw 0 0\n")
+    assert software.shared_mounts(text) == ["/media/my share", "/mnt/hgfs", "/mnt/nfs"]

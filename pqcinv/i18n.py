@@ -210,6 +210,13 @@ EN = {
 
     # ------------------------------------------------------------------ scanners: notes and console
     "HINWEIS: %s": "NOTE: %s",
+    "   %s laeuft noch (%d min)": "   %s is still running (%d min)",
+    "zuletzt fertig: %s": "last finished: %s",
+    "liest das Dateisystem ein": "reading the file system",
+    "syft: Netz- und Freigabe-Dateisysteme nicht durchsucht (%d): %s":
+        "syft: network and shared file systems not searched (%d): %s",
+    "Zeitlimit fuer syft in Minuten (Standard: 60, 0 = unbegrenzt)":
+        "time limit for syft in minutes (default: 60, 0 = unlimited)",
     "   %s laeuft noch (%d min, Abbruch nach %d min)": "   %s is still running (%d min, stopped after %d min)",
     "Ausgabe nach %s": "Output to %s",
     "Abgebrochen in Modul %s": "Aborted in module %s",

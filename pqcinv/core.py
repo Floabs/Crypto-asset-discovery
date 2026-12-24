@@ -78,12 +78,12 @@ class Context:
         return shutil.which(tool) is not None
 
     def run(self, cmd, raw=None, timeout=120, inp=None, record=True, binary=False, env=None, result=None,
-            progress=None):
+            progress=None, step=None):
         """Befehl ausfuehren, protokollieren, stdout (+stderr bei raw) liefern. Nie interaktiv.
 
         ``result``: optional dict, filled with ``rc`` (None: not run to the end), ``stderr`` and ``error``, for
         callers that have to explain a missing result (0018). ``progress``: name of a slow tool; the terminal then
-        shows every minute that it is still running (0019)."""
+        shows every minute that it is still running (0019). ``step(stderr so far)`` names what it is doing."""
         shell = isinstance(cmd, str)
         txt = cmd if shell else " ".join(shlex.quote(c) for c in cmd)
         if record:
@@ -97,10 +97,12 @@ class Context:
         res = result if result is not None else {}
         res.update(rc=None, stderr="", error="")
         done = threading.Event()
+        errfile = tempfile.TemporaryFile(dir=self.tmp) if step else None
         if progress:
-            threading.Thread(target=self._heartbeat, args=(progress, timeout, done), daemon=True).start()
+            threading.Thread(target=self._heartbeat, args=(progress, timeout, done, errfile, step), daemon=True).start()
         try:
-            p = subprocess.run(cmd, shell=shell, input=inp, capture_output=True, timeout=timeout,
+            p = subprocess.run(cmd, shell=shell, input=inp, stdout=subprocess.PIPE, timeout=timeout,
+                               stderr=errfile or subprocess.PIPE,
                                env=e, text=not binary,
                                stdin=None if inp is not None else subprocess.DEVNULL,
                                **({} if binary else {"errors": "replace"}))
@@ -118,17 +120,27 @@ class Context:
                 self.cmdlog.write("#   -> Fehler: %s\n" % ex)
         finally:
             done.set()
+        if errfile:
+            res["stderr"] = _read_all(errfile).decode(errors="replace")
+            errfile.close()
         if raw and not binary:
             self.save_raw(raw, "$ " + txt + "\n\n" + out)
         return out
 
-    def _heartbeat(self, tool, limit, done):
+    def _heartbeat(self, tool, limit, done, errfile=None, step=None):
         """Terminal only: commands.log stays free of timing."""
         n = 0
         while not done.wait(HEARTBEAT):
             n += HEARTBEAT
-            print("[pqc-inventory] " + self.tr("   %s laeuft noch (%d min, Abbruch nach %d min)",
-                                                tool, n // 60, limit // 60), flush=True)
+            msg = self.tr("   %s laeuft noch (%d min, Abbruch nach %d min)", tool, n // 60, limit // 60) if limit else \
+                self.tr("   %s laeuft noch (%d min)", tool, n // 60)
+            if errfile and not done.is_set():
+                try:
+                    now = step(_read_all(errfile).decode(errors="replace"))
+                except (OSError, ValueError):       # closed: the tool has just ended
+                    now = ""
+                msg += ": " + (self.tr("zuletzt fertig: %s", now) if now else self.tr("liest das Dateisystem ein"))
+            print("[pqc-inventory] " + CONTROL.sub("?", msg), flush=True)
 
     def save_raw(self, name, text):
         path = os.path.join(self.raw, name)
@@ -159,6 +171,11 @@ class Context:
     def pkg_of(self, path):
         """Installed package that owns the file (dpkg, rpm, pacman or apk), "" if none."""
         return self.pkgdb.owner(path)
+
+
+def _read_all(f):
+    """Whole content of a file another process writes to; pread leaves the shared file position alone."""
+    return os.pread(f.fileno(), os.fstat(f.fileno()).st_size, 0)
 
 
 def failure_reason(res):

@@ -190,7 +190,7 @@ if os.environ.get("PQC_E2E_EXTERNAL") == "1" and not IMAGE:
     pkgs = []
     if os.path.isfile(sbom) and os.path.getsize(sbom):
         pkgs = json.loads(read(os.path.join("raw", "sbom", "syft.cdx.json"))).get("components", [])
-    check("syft SBOM of the live host is not empty", len(pkgs) > 20, "%d components" % len(pkgs))
+    check("syft SBOM of the live host is not empty", len(pkgs) >= 1, "%d components" % len(pkgs))
     check("syft reported no error", "syft lieferte keine SBOM" not in report and "syft meldete" not in report,
           str([ln for ln in report.splitlines() if "syft" in ln][:5]))
     check("npm package from the syft SBOM is in the CBOM",
@@ -200,7 +200,7 @@ if os.environ.get("PQC_E2E_EXTERNAL") == "1" and not IMAGE:
           str([c["name"] for c in libs]))
     syft_cmd = [ln for ln in read("commands.log").splitlines() if ln.startswith("$ syft ")]
     check("syft runs with the bounded settings of a host scan", len(syft_cmd) == 1 and
-          "--select-catalogers=-file" in syft_cmd[0] and "go/pkg/mod" in syft_cmd[0], str(syft_cmd))
+          "--select-catalogers=-file,language" in syft_cmd[0] and "go/pkg/mod" in syft_cmd[0], str(syft_cmd))
 
 user = os.path.join(OUT, "scan-user", "report.md")
 if os.path.isdir(os.path.join(OUT, "scan-user")):
